@@ -1,0 +1,164 @@
+package interact
+
+import "core:math"
+import ct "../contracts"
+import "../world"
+
+op_normalize_coord_4d :: proc "contextless" (bx, by, bz, bw: i64) -> (ct.Block_Coord_4D, bool) {
+    cy := i32(by >> ct.CHUNK_SHIFT)
+    if cy < ct.WORLD_MIN_CHUNK_Y || cy > ct.WORLD_MAX_CHUNK_Y {
+        return {}, false
+    }
+    w := world.cube_wrap_block_4d(bx, bz, bw)
+    if !w.ok do return {}, false
+    return ct.Block_Coord_4D{w.x, by, w.z, w.bw}, true
+}
+
+op_face_offset :: proc "contextless" (face: ct.Block_Face) -> [3]i64 {
+    switch face {
+    case .Neg_X: return {-1,  0,  0}
+    case .Pos_X: return { 1,  0,  0}
+    case .Neg_Y: return { 0, -1,  0}
+    case .Pos_Y: return { 0,  1,  0}
+    case .Neg_Z: return { 0,  0, -1}
+    case .Pos_Z: return { 0,  0,  1}
+    }
+    return {0, 0, 0}
+}
+
+// Смещение «влево» и «вправо» относительно лицевой стороны сундука (для спаривания в 2 блока)
+op_chest_side_offsets :: proc "contextless" (facing: ct.Facing_4) -> (left: [3]i64, right: [3]i64) {
+    switch facing {
+    case .North: return {-1, 0,  0}, { 1, 0,  0}
+    case .South: return { 1, 0,  0}, {-1, 0,  0}
+    case .East:  return { 0, 0, -1}, { 0, 0,  1}
+    case .West:  return { 0, 0,  1}, { 0, 0, -1}
+    }
+    return {}, {}
+}
+
+op_check_reach_4d :: proc "contextless" (player_eye: ct.Quant_Pos, target: ct.Block_Coord_4D) -> bool {
+// Для 4D-сферы считаем с учётом центра блока; при переходе через грань можно передавать развёрнутые локальные dx/dz
+    tx := (target.x << ct.QUANT_SHIFT) + ct.QUANTS_PER_BLOCK / 2
+    ty := (target.y << ct.QUANT_SHIFT) + ct.QUANTS_PER_BLOCK / 2
+    tz := (target.z << ct.QUANT_SHIFT) + ct.QUANTS_PER_BLOCK / 2
+
+    dx := f64(tx - player_eye[0]) * ct.BLOCKS_PER_QUANT
+    dy := f64(ty - player_eye[1]) * ct.BLOCKS_PER_QUANT
+    dz := f64(tz - player_eye[2]) * ct.BLOCKS_PER_QUANT
+
+    // Если координаты на одной грани, прямая дистанция точна
+    if target.w == (player_eye[3] >> ct.QUANT_SHIFT) {
+        return (dx * dx + dy * dy + dz * dz) <= MAX_INTERACT_REACH_BLOCKS * MAX_INTERACT_REACH_BLOCKS
+    }
+    // На стыке граней допускаем проверку через локальную развёртку (упрощённый предел по Y и W-шагу)
+    return abs(dy) <= MAX_INTERACT_REACH_BLOCKS
+}
+
+// Анти-застревание: проверяет, не пересекает ли ставящийся блок AABB игрока
+op_block_overlaps_body :: proc "contextless" (
+body_pos: ct.Quant_Pos,
+body_size: [4]i64,
+b: ct.Block_Coord_4D,
+) -> bool {
+    if (body_pos[3] >> ct.QUANT_SHIFT) != b.w do return false
+
+    half_x := body_size[0] / 2
+    half_z := body_size[2] / 2
+    p_min_x := body_pos[0] - half_x
+    p_max_x := body_pos[0] + (body_size[0] - half_x)
+    p_min_y := body_pos[1]
+    p_max_y := body_pos[1] + body_size[1]
+    p_min_z := body_pos[2] - half_z
+    p_max_z := body_pos[2] + (body_size[2] - half_z)
+
+    b_min_x := b.x << ct.QUANT_SHIFT
+    b_max_x := (b.x + 1) << ct.QUANT_SHIFT
+    b_min_y := b.y << ct.QUANT_SHIFT
+    b_max_y := (b.y + 1) << ct.QUANT_SHIFT
+    b_min_z := b.z << ct.QUANT_SHIFT
+    b_max_z := (b.z + 1) << ct.QUANT_SHIFT
+
+    return p_min_x < b_max_x && p_max_x > b_min_x &&
+    p_min_y < b_max_y && p_max_y > b_min_y &&
+    p_min_z < b_max_z && p_max_z > b_min_z
+}
+
+op_step_mining :: proc "contextless" (
+tracker: ^Mining_Tracker,
+target: ct.Block_Coord_4D,
+hardness: f32,
+dig_power: f32,
+player_tier: u8,
+required_tier: u8,
+dt: f32,
+) -> (completed: bool, progress: f32) {
+    if hardness < 0 do return false, 0 // Неразрушимый блок
+
+    if !tracker.active || tracker.target != target {
+        tracker.active   = true
+        tracker.target   = target
+        tracker.progress = 0
+    }
+
+    eff_power := max(f32(0.1), dig_power)
+    if player_tier < required_tier {
+        eff_power *= 0.15 // Штраф при неподходящем инструменте
+    }
+
+    base_time := max(f32(0.05), hardness * 0.65 / eff_power)
+    tracker.progress += dt / base_time
+
+    if tracker.progress >= 1.0 {
+        tracker.active   = false
+        tracker.progress = 0
+        return true, 1.0
+    }
+    return false, tracker.progress
+}
+
+// Перенос предметов между инвентарём игрока и одинарным/двойным сундуком (0..53 слоты)
+op_chest_transfer_to_player :: proc "contextless" (
+primary_bank: ^[ct.EXTENDED_BANK_SLOTS]ct.Item_Slot,
+secondary_bank: ^[ct.EXTENDED_BANK_SLOTS]ct.Item_Slot, // nil для одинарного сундука
+chest_slot: int,
+inv: ^ct.Inventory,
+player_slot: int,
+to_player: bool,
+) -> bool {
+    if primary_bank == nil || inv == nil do return false
+    if player_slot < 0 || player_slot >= ct.SLOT_BODY_START do return false
+
+    max_chest := ct.EXTENDED_BANK_SLOTS * (2 if secondary_bank != nil else 1)
+    if chest_slot < 0 || chest_slot >= max_chest do return false
+
+    c_ptr: ^ct.Item_Slot
+    if chest_slot < ct.EXTENDED_BANK_SLOTS {
+        c_ptr = &primary_bank[chest_slot]
+    } else {
+        c_ptr = &secondary_bank[chest_slot - ct.EXTENDED_BANK_SLOTS]
+    }
+    p_ptr := &inv.slots[player_slot]
+
+    src := c_ptr if to_player else p_ptr
+    dst := p_ptr if to_player else c_ptr
+    if src.item_id == 0 || src.count == 0 do return false
+
+    if dst.item_id == 0 || dst.count == 0 {
+        dst^ = src^
+        src^ = {}
+        return true
+    }
+    if dst.item_id == src.item_id && dst.durability == src.durability && dst.meta == src.meta && src.meta == 0 {
+        cap_s := u16(64)
+        if dst.count < cap_s {
+            move := min(src.count, cap_s - dst.count)
+            dst.count += move
+            src.count -= move
+            if src.count == 0 do src^ = {}
+            return true
+        }
+    }
+    src^, dst^ = dst^, src^
+    return true
+}
