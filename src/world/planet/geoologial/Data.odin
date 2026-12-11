@@ -1,6 +1,5 @@
 package geologial
 
-import "core:c"
 import "core:math"
 
 // =============================================================================
@@ -72,8 +71,6 @@ DIFFUSION_L1_STEPS     :: 6
 DIFFUSION_FLOW_PASSES  :: 5
 DIFFUSION_CELL_METERS  :: f32(L1_STEP) // 8192 м на ячейку L1
 DIFFUSION_TALUS_MAX_DH :: f32(620.0)   // критический перепад высоты на ячейку L1 до осыпи
-
-FN2_SIMPLEX_SCALE :: f32(100.0)
 
 ABSOLUTE_COLD               : f32 : -272.15
 CLIMATE_POLE_EQUATOR_SPREAD :: 50.0
@@ -297,17 +294,7 @@ Geo_Planet_Params :: struct {
     water_world:     u16,
 }
 
-FN2_GenPositionArray3D_Proc :: #type proc "c" (
-node: rawptr, noiseOut: [^]f32, count: c.int,
-xPos, yPos, zPos: [^]f32,
-xOffset, yOffset, zOffset: f32,
-seed: c.int, outMinMax: [^]f32,
-)
 
-Geo_Noise_API :: struct {
-    node:       rawptr,
-    gen_pos_3d: FN2_GenPositionArray3D_Proc,
-}
 
 Tectonic_Plate :: struct {
     center:    [3]f32,

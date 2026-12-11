@@ -16,18 +16,9 @@ import rv "planet/rivers"
 
 world_gen_init :: proc(
 params: ^WorldGenParams,
-so_path: string,
-encoded_tree: cstring,
 seed: i32,
 frequency, base_height, height_amp: f32,
 ) -> bool {
-    if !gen.fn2_load(so_path) do return false
-
-    params.node = gen.g_fn2.new_from_tree(encoded_tree, ~u32(0))
-    if params.node == nil {
-        fmt.eprintln("world_gen_init: не удалось разобрать encoded node tree")
-        return false
-    }
     params.seed        = seed
     params.frequency   = frequency
     params.base_height = base_height
@@ -40,28 +31,17 @@ frequency, base_height, height_amp: f32,
 }
 
 world_gen_shutdown :: proc(params: ^WorldGenParams) {
-    if params.node != nil {
-        gen.g_fn2.delete_node(params.node)
-        params.node = nil
-    }
-    gen.fn2_unload()
+    _ = params
 }
 
 world_cascade_setup :: proc(
 params: ^WorldGenParams,
-so_path: string,
 seed: i32,
 sea_level: i32,
 planet := DEFAULT_PLANET,
 save_dir := WORLD_SAVE_DIR,
 sched: ^ts.Task_Scheduler = nil,
 ) -> bool {
-    if gen.g_fn2.handle == nil && !gen.fn2_load(so_path) do return false
-    if !gen.fn2_meta_load() do return false
-
-    node := gen.fn2_new_node_by_name("Simplex")
-    if node == nil do return false
-
     p := planet
     if p.planetary_rotation_period == 0 do p.planetary_rotation_period = PLANETARY_ROTATION_PERIOD_DEFAULT
     gp := geo.Geo_Planet_Params{
@@ -84,10 +64,8 @@ sched: ^ts.Task_Scheduler = nil,
     geo_map := new(geo.Planet_Geo_Map)
     geo_map^ = geo.geo_map_make()
 
-    noise_api := geo.Geo_Noise_API{node = node, gen_pos_3d = gen.g_fn2_meta.gen_position_array_3d}
-
     t0 := time.tick_now()
-    geo.geo_setup_or_load(geo_map, active_sched, noise_api, seed, gp, save_dir)
+    geo.geo_setup_or_load(geo_map, active_sched, seed, gp, save_dir)
     fmt.println("[world] геология кубосферы готова за", time.duration_seconds(time.tick_since(t0)), "с")
 
     rivers := new(rv.River_Network)
@@ -112,12 +90,13 @@ sched: ^ts.Task_Scheduler = nil,
     }
 
     cascade := new(Height_Cascade)
-    gen.height_cascade_init(cascade, geo_map, node, seed, gp, params.blocks)
+    gen.height_cascade_init(cascade, geo_map, seed, gp, params.blocks)
     cascade.rivers   = rivers
     params.cascade   = cascade
     params.sea_level = sea_level
     return true
 }
+
 
 world_cascade_shutdown :: proc(params: ^WorldGenParams) {
     if params.cascade == nil do return
@@ -127,7 +106,6 @@ world_cascade_shutdown :: proc(params: ^WorldGenParams) {
         params.cascade.rivers = nil
     }
     gen.height_cascade_destroy(params.cascade)
-    gen.g_fn2.delete_node(params.cascade.node)
     if params.cascade.geo_map != nil {
         geo.geo_map_destroy(params.cascade.geo_map)
         free(params.cascade.geo_map)
@@ -136,8 +114,6 @@ world_cascade_shutdown :: proc(params: ^WorldGenParams) {
     free(params.cascade)
     params.cascade = nil
 }
-
-
 
 
 // --- 2. Экспорт карт планеты (BMP): развёртка куба 4x3 (2048x1536) + equirect (2048x1024) ---

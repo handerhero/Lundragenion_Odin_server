@@ -16,7 +16,6 @@ import ts "../../../../AspidTS/aspid_tasks"
 @(private = "file")
 Row_Scratch :: struct {
     vx, vy, vz:  []f32,
-    px, py, pz:  []f32,
     tmp:         []f32,
     wx, wy, wz:  []f32,
     crust_macro: []f32,
@@ -41,9 +40,6 @@ scratch_make :: proc(max_cols: int) -> Row_Scratch {
         vx          = make([]f32, max_cols),
         vy          = make([]f32, max_cols),
         vz          = make([]f32, max_cols),
-        px          = make([]f32, max_cols),
-        py          = make([]f32, max_cols),
-        pz          = make([]f32, max_cols),
         tmp         = make([]f32, max_cols),
         wx          = make([]f32, max_cols),
         wy          = make([]f32, max_cols),
@@ -68,7 +64,6 @@ scratch_make :: proc(max_cols: int) -> Row_Scratch {
 @(private = "file")
 scratch_destroy :: proc(s: ^Row_Scratch) {
     delete(s.vx); delete(s.vy); delete(s.vz)
-    delete(s.px); delete(s.py); delete(s.pz)
     delete(s.tmp)
     delete(s.wx); delete(s.wy); delete(s.wz)
     delete(s.crust_macro); delete(s.crust_rough); delete(s.belt_n)
@@ -116,7 +111,6 @@ sample_l1_f32 :: #force_inline proc "contextless" (buf: []f32, face: Cube_Face, 
 Gen_Ctx :: struct {
     m:         ^Planet_Geo_Map,
     plates:    ^[TECTONIC_PLATE_COUNT]Tectonic_Plate,
-    noise:     Geo_Noise_API,
     seed:      i32,
     sea_bias:  f32,
     planet:    Geo_Planet_Params,
@@ -632,7 +626,6 @@ geo_generate_features_parallel :: proc(m: ^Planet_Geo_Map, sched: ^ts.Task_Sched
 geo_map_generate_parallel :: proc(
 m: ^Planet_Geo_Map,
 sched: ^ts.Task_Scheduler,
-noise: Geo_Noise_API,
 seed: i32,
 planet: Geo_Planet_Params,
 ) {
@@ -654,7 +647,6 @@ planet: Geo_Planet_Params,
     ctx := Gen_Ctx{
         m         = m,
         plates    = &plates,
-        noise     = noise,
         seed      = seed,
         sea_bias  = (0.5 - water_ratio) * 1.15,
         planet    = planet,
@@ -671,13 +663,13 @@ planet: Geo_Planet_Params,
             face := Cube_Face(row_g / n)
             row  := row_g % n
             fill_sphere_coords_row(sc, face, n, L1_HALF, L1_STEP, row)
-            sphere_fbm(c.noise,        sc.wx[:n],          sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 1.8, c.seed + 101, 2.05, 0.50)
-            sphere_fbm(c.noise,        sc.wy[:n],          sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 1.8, c.seed + 202, 2.05, 0.50)
-            sphere_fbm(c.noise,        sc.wz[:n],          sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 1.8, c.seed + 303, 2.05, 0.50)
-            sphere_fbm(c.noise,        sc.crust_macro[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 8, 2.0, c.seed + 707, 2.05, 0.54)
-            sphere_fbm(c.noise,        sc.crust_rough[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 7, 6.5, c.seed + 808, 2.08, 0.52)
-            sphere_fbm(c.noise,        sc.belt_n[:n],      sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 5, 4.2, c.seed + 616, 2.05, 0.50)
-            sphere_ridged_fbm(c.noise, sc.ridge_n[:n],     sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 6, 6.8, c.seed + 909, 2.12, 0.52)
+            sphere_fbm(       sc.wx[:n],          sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 1.8, c.seed + 101, 2.05, 0.50)
+            sphere_fbm(       sc.wy[:n],          sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 1.8, c.seed + 202, 2.05, 0.50)
+            sphere_fbm(       sc.wz[:n],          sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 1.8, c.seed + 303, 2.05, 0.50)
+            sphere_fbm(       sc.crust_macro[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 8, 2.0, c.seed + 707, 2.05, 0.54)
+            sphere_fbm(       sc.crust_rough[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 7, 6.5, c.seed + 808, 2.08, 0.52)
+            sphere_fbm(       sc.belt_n[:n],      sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 5, 4.2, c.seed + 616, 2.05, 0.50)
+            sphere_ridged_fbm(sc.ridge_n[:n],     sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 6, 6.8, c.seed + 909, 2.12, 0.52)
 
             off := row_g * n
             for col in 0 ..< n {
@@ -708,14 +700,14 @@ planet: Geo_Planet_Params,
             face := Cube_Face(row_g / n)
             row  := row_g % n
             fill_sphere_coords_row(sc, face, n, L2_HALF, L2_STEP, row)
-            sphere_fbm(c.noise,        sc.wx[:n],          sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 1.8, c.seed + 101, 2.05, 0.50)
-            sphere_fbm(c.noise,        sc.wy[:n],          sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 1.8, c.seed + 202, 2.05, 0.50)
-            sphere_fbm(c.noise,        sc.wz[:n],          sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 1.8, c.seed + 303, 2.05, 0.50)
-            sphere_fbm(c.noise,        sc.crust_macro[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 8, 2.0, c.seed + 707, 2.05, 0.54)
-            sphere_fbm(c.noise,        sc.crust_rough[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 7, 6.5, c.seed + 808, 2.08, 0.52)
-            sphere_fbm(c.noise,        sc.belt_n[:n],      sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 5, 4.2, c.seed + 616, 2.05, 0.50)
-            sphere_ridged_fbm(c.noise, sc.ridge_n[:n],     sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 6, 6.8, c.seed + 909, 2.12, 0.52)
-            sphere_fbm(c.noise,        sc.rough[:n],       sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 6, 3.5, c.seed + 1009, 2.05, 0.52)
+            sphere_fbm(       sc.wx[:n],          sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 1.8, c.seed + 101, 2.05, 0.50)
+            sphere_fbm(       sc.wy[:n],          sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 1.8, c.seed + 202, 2.05, 0.50)
+            sphere_fbm(       sc.wz[:n],          sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 1.8, c.seed + 303, 2.05, 0.50)
+            sphere_fbm(       sc.crust_macro[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 8, 2.0, c.seed + 707, 2.05, 0.54)
+            sphere_fbm(       sc.crust_rough[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 7, 6.5, c.seed + 808, 2.08, 0.52)
+            sphere_fbm(       sc.belt_n[:n],      sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 5, 4.2, c.seed + 616, 2.05, 0.50)
+            sphere_ridged_fbm(sc.ridge_n[:n],     sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 6, 6.8, c.seed + 909, 2.12, 0.52)
+            sphere_fbm(       sc.rough[:n],       sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 6, 3.5, c.seed + 1009, 2.05, 0.52)
 
             off := row_g * n
             l1_base := int(face) * L1_FACE_COUNT + (row * 2) * L1_EDGE
@@ -748,9 +740,9 @@ planet: Geo_Planet_Params,
             face := Cube_Face(row_g / n)
             row  := row_g % n
             fill_sphere_coords_row(sc, face, n, L4_HALF, L4_STEP, row)
-            sphere_fbm(c.noise, sc.temp[:n],  sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 2.2, c.seed + 2003, 2.05, 0.50)
-            sphere_fbm(c.noise, sc.humid[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 2.8, c.seed + 3001, 2.05, 0.50)
-            sphere_fbm(c.noise, sc.karst[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 4.0, c.seed + 5003, 2.05, 0.50)
+            sphere_fbm(sc.temp[:n],  sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 2.2, c.seed + 2003, 2.05, 0.50)
+            sphere_fbm(sc.humid[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 2.8, c.seed + 3001, 2.05, 0.50)
+            sphere_fbm(sc.karst[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 4.0, c.seed + 5003, 2.05, 0.50)
 
             off := row_g * n
             for col in 0 ..< n {
@@ -781,12 +773,12 @@ planet: Geo_Planet_Params,
             row  := row_g % n
             fi   := int(face)
             fill_sphere_coords_row(sc, face, n, L3_HALF, L3_STEP, row)
-            sphere_fbm(c.noise, sc.n_hydro[:n],  sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 4.5, c.seed + 7101, 2.05, 0.50)
-            sphere_fbm(c.noise, sc.n_eh[:n],     sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 3.8, c.seed + 7207, 2.05, 0.50)
-            sphere_fbm(c.noise, sc.n_ph[:n],     sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 4.2, c.seed + 7309, 2.05, 0.50)
-            sphere_fbm(c.noise, sc.n_silica[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 3.2, c.seed + 7411, 2.05, 0.50)
-            sphere_fbm(c.noise, sc.n_sal[:n],    sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 4, 5.0, c.seed + 7517, 2.05, 0.50)
-            sphere_fbm(c.noise, sc.n_plume[:n],  sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], sc.px[:n], sc.py[:n], sc.pz[:n], 3, 2.8, c.seed + 7621, 2.05, 0.50)
+            sphere_fbm(sc.n_hydro[:n],  sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 4.5, c.seed + 7101, 2.05, 0.50)
+            sphere_fbm(sc.n_eh[:n],     sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 3.8, c.seed + 7207, 2.05, 0.50)
+            sphere_fbm(sc.n_ph[:n],     sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 4.2, c.seed + 7309, 2.05, 0.50)
+            sphere_fbm(sc.n_silica[:n], sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 3.2, c.seed + 7411, 2.05, 0.50)
+            sphere_fbm(sc.n_sal[:n],    sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 4, 5.0, c.seed + 7517, 2.05, 0.50)
+            sphere_fbm(sc.n_plume[:n],  sc.tmp[:n], sc.vx[:n], sc.vy[:n], sc.vz[:n], 3, 2.8, c.seed + 7621, 2.05, 0.50)
 
             off := row_g * n
             l1_r := row * 4 + 2
@@ -835,7 +827,6 @@ planet: Geo_Planet_Params,
 geo_setup_or_load :: proc(
 m: ^Planet_Geo_Map,
 sched: ^ts.Task_Scheduler,
-noise: Geo_Noise_API,
 seed: i32,
 planet: Geo_Planet_Params,
 save_dir: string,
@@ -844,6 +835,6 @@ save_dir: string,
         fmt.println("[geological] планетарная геология (кубосфера) загружена с диска")
         return
     }
-    geo_map_generate_parallel(m, sched, noise, seed, planet)
+    geo_map_generate_parallel(m, sched, seed, planet)
     geo_map_save(m, seed, planet, save_dir)
 }

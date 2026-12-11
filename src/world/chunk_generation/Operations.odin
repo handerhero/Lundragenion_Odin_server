@@ -1,10 +1,10 @@
 package chunk_generation
 
-import clib "core:c"
 import "core:math"
 import ck "../../chunk"
 import geo "../planet/geoologial"
 import rv "../planet/rivers"
+import ns_gen "../../noise"
 
 
 cascade_chunk_heights :: proc{
@@ -58,7 +58,7 @@ cascade_generate_tile_into :: proc(c: ^Height_Cascade, level: int, face: geo.Cub
     noise, lf_noise: [N]f32
 
     // Сферически-непрерывная выборка шума по 3D-вектору на S^2: ноль швов на рёбрах и в углах куба!
-    vx, vy, vz, px_arr, py_arr, pz_arr: [N]f32
+    vx, vy, vz: [N]f32
     for j in 0 ..< P {
         cz := tz * CASCADE_TILE + i64(j) - CASCADE_TILE_PAD
         for i in 0 ..< P {
@@ -73,50 +73,12 @@ cascade_generate_tile_into :: proc(c: ^Height_Cascade, level: int, face: geo.Cub
         }
     }
 
-    if g_fn2_meta.gen_position_array_3d != nil {
-        main_scale := f32((PLANET_SPHERE_RADIUS / lambda) * f64(FN2_SIMPLEX_SCALE))
-        for k in 0 ..< N {
-            px_arr[k] = vx[k] * main_scale
-            py_arr[k] = vy[k] * main_scale
-            pz_arr[k] = vz[k] * main_scale
-        }
-        g_fn2_meta.gen_position_array_3d(
-        c.node, raw_data(noise[:]), clib.int(N),
-        raw_data(px_arr[:]), raw_data(py_arr[:]), raw_data(pz_arr[:]),
-        0, 0, 0, c.seed + i32(level) * 7919, nil,
-        )
+    main_scale := f32(PLANET_SPHERE_RADIUS / lambda)
+    ns_gen.simplex3_pos_array(noise[:], vx[:], vy[:], vz[:], c.seed + i32(level) * 7919, main_scale)
 
-        if level >= 2 {
-            lf_scale := f32((PLANET_SPHERE_RADIUS / f64(LANDFORM_WAVELENGTH)) * f64(FN2_SIMPLEX_SCALE))
-            for k in 0 ..< N {
-                px_arr[k] = vx[k] * lf_scale
-                py_arr[k] = vy[k] * lf_scale
-                pz_arr[k] = vz[k] * lf_scale
-            }
-            g_fn2_meta.gen_position_array_3d(
-            c.node, raw_data(lf_noise[:]), clib.int(N),
-            raw_data(px_arr[:]), raw_data(py_arr[:]), raw_data(pz_arr[:]),
-            0, 0, 0, c.seed + 31337, nil,
-            )
-        }
-    } else {
-        x0 := (f64(tx * CASCADE_TILE - CASCADE_TILE_PAD) + 0.5) * s
-        z0 := (f64(tz * CASCADE_TILE - CASCADE_TILE_PAD) + 0.5) * s
-        g_fn2.gen_uniform_grid_2d(
-        c.node, raw_data(noise[:]),
-        f32(x0 / lambda) * FN2_SIMPLEX_SCALE, f32(z0 / lambda) * FN2_SIMPLEX_SCALE,
-        P, P, f32(s / lambda) * FN2_SIMPLEX_SCALE, f32(s / lambda) * FN2_SIMPLEX_SCALE,
-        c.seed + i32(level) * 7919, nil,
-        )
-        if level >= 2 {
-            lf_scale := FN2_SIMPLEX_SCALE / LANDFORM_WAVELENGTH
-            g_fn2.gen_uniform_grid_2d(
-            c.node, raw_data(lf_noise[:]),
-            f32(x0) * lf_scale, f32(z0) * lf_scale,
-            P, P, f32(s) * lf_scale, f32(s) * lf_scale,
-            c.seed + 31337, nil,
-            )
-        }
+    if level >= 2 {
+        lf_scale := f32(PLANET_SPHERE_RADIUS / f64(LANDFORM_WAVELENGTH))
+        ns_gen.simplex3_pos_array(lf_noise[:], vx[:], vy[:], vz[:], c.seed + 31337, lf_scale)
     }
 
     wx := i64(math.floor((f64(tx * CASCADE_TILE - CASCADE_TILE_PAD) + 0.5) / CASCADE_RATIO - 0.5)) - 1
@@ -549,48 +511,31 @@ fill_solid_chunk :: proc(hdr: ^ck.Chunk_Header, b: ck.Block) {
 // Изотропная 3D-сферическая генерация для пещер и свесов (без швов через рёбра куба)
 @(private = "file")
 chunk_gen_3d_grid :: proc(
-node: FN2_Node,
 face: geo.Cube_Face,
 world_x, chunk_y_min, world_z: i64,
 freq: f32,
 seed: i32,
 out: ^[CAVE_GRID_EDGE * CAVE_GRID_EDGE * CAVE_GRID_EDGE]f32,
 ) {
-    f := f64(freq * FN2_SIMPLEX_SCALE)
-    if g_fn2_meta.gen_position_array_3d != nil {
-        TOTAL :: CAVE_GRID_EDGE * CAVE_GRID_EDGE * CAVE_GRID_EDGE
-        px, py, pz: [TOTAL]f32
-        for gz_i in 0 ..< CAVE_GRID_EDGE {
-            bz := f64(world_z + i64(gz_i * ck.TILE_EDGE)) + 0.5
-            for gx_i in 0 ..< CAVE_GRID_EDGE {
-                bx := f64(world_x + i64(gx_i * ck.TILE_EDGE)) + 0.5
-                u, v_coord := geo.cube_norm(bx, bz)
-                sv := geo.cube_decode(face, u, v_coord)
-                for gy_i in 0 ..< CAVE_GRID_EDGE {
-                    r := (PLANET_SPHERE_RADIUS + f64(chunk_y_min + i64(gy_i * ck.TILE_EDGE))) * f
-                    idx := gx_i + gy_i * CAVE_GRID_EDGE + gz_i * CAVE_GRID_EDGE * CAVE_GRID_EDGE
-                    px[idx] = f32(sv[0] * r)
-                    py[idx] = f32(sv[1] * r)
-                    pz[idx] = f32(sv[2] * r)
-                }
+    TOTAL :: CAVE_GRID_EDGE * CAVE_GRID_EDGE * CAVE_GRID_EDGE
+    px, py, pz: [TOTAL]f32
+    f := f64(freq)
+    for gz_i in 0 ..< CAVE_GRID_EDGE {
+        bz := f64(world_z + i64(gz_i * ck.TILE_EDGE)) + 0.5
+        for gx_i in 0 ..< CAVE_GRID_EDGE {
+            bx := f64(world_x + i64(gx_i * ck.TILE_EDGE)) + 0.5
+            u, v_coord := geo.cube_norm(bx, bz)
+            sv := geo.cube_decode(face, u, v_coord)
+            for gy_i in 0 ..< CAVE_GRID_EDGE {
+                r := (PLANET_SPHERE_RADIUS + f64(chunk_y_min + i64(gy_i * ck.TILE_EDGE))) * f
+                idx := gx_i + gy_i * CAVE_GRID_EDGE + gz_i * CAVE_GRID_EDGE * CAVE_GRID_EDGE
+                px[idx] = f32(sv[0] * r)
+                py[idx] = f32(sv[1] * r)
+                pz[idx] = f32(sv[2] * r)
             }
         }
-        g_fn2_meta.gen_position_array_3d(
-        node, raw_data(out[:]), clib.int(TOTAL),
-        raw_data(px[:]), raw_data(py[:]), raw_data(pz[:]),
-        0, 0, 0, seed, nil,
-        )
-        return
     }
-
-    fs := f32(f)
-    g_fn2.gen_uniform_grid_3d(
-    node, raw_data(out[:]),
-    f32(world_x) * fs, f32(chunk_y_min) * fs, f32(world_z) * fs,
-    CAVE_GRID_EDGE, CAVE_GRID_EDGE, CAVE_GRID_EDGE,
-    f32(ck.TILE_EDGE) * fs, f32(ck.TILE_EDGE) * fs, f32(ck.TILE_EDGE) * fs,
-    seed, nil,
-    )
+    ns_gen.simplex3_pos_array(out[:], px[:], py[:], pz[:], seed)
 }
 
 world_gen_plants :: proc(
@@ -730,11 +675,11 @@ world_gen_chunk_cascade :: proc(hdr: ^ck.Chunk_Header, c: ^Height_Cascade, sea_l
 
     cave_grid: [CAVE_GRID_EDGE * CAVE_GRID_EDGE * CAVE_GRID_EDGE]f32
     has_caves := chunk_y_min <= surf_max - 2 && (sc.max_karst > 0.20 || sc.max_tect > 0.25)
-    if has_caves do chunk_gen_3d_grid(c.node, w_face, world_x, chunk_y_min, world_z, CAVE_FREQUENCY, c.seed + 9113, &cave_grid)
+    if has_caves do chunk_gen_3d_grid(w_face, world_x, chunk_y_min, world_z, CAVE_FREQUENCY, c.seed + 9113, &cave_grid)
 
     overh_grid: [CAVE_GRID_EDGE * CAVE_GRID_EDGE * CAVE_GRID_EDGE]f32
     has_overh := sc.max_overh > 0.5 && chunk_y_max >= surf_min - overh_pad && chunk_y_min <= surf_max + overh_pad
-    if has_overh do chunk_gen_3d_grid(c.node, w_face, world_x, chunk_y_min, world_z, OVERHANG_FREQUENCY, c.seed + 5151, &overh_grid)
+    if has_overh do chunk_gen_3d_grid(w_face, world_x, chunk_y_min, world_z, OVERHANG_FREQUENCY, c.seed + 5151, &overh_grid)
 
     res_blocks: [len(Resource_Kind)]ck.Block
     res_grid: [len(Resource_Kind)][CAVE_GRID_EDGE * CAVE_GRID_EDGE]f32
@@ -905,10 +850,13 @@ world_gen_chunk :: proc(hdr: ^ck.Chunk_Header, params: ^World_Gen_Params) {
     heightmap: [ck.CHUNK_EDGE * ck.CHUNK_EDGE]f32
     world_x, world_z, world_y := hdr.coord.x * ck.CHUNK_EDGE, hdr.coord.z * ck.CHUNK_EDGE, hdr.coord.y * ck.CHUNK_EDGE
 
-    g_fn2.gen_uniform_grid_2d(
-    params.node, raw_data(heightmap[:]),
-    f32(f64(world_x) * f64(params.frequency)), f32(f64(world_z) * f64(params.frequency)),
-    ck.CHUNK_EDGE, ck.CHUNK_EDGE, params.frequency, params.frequency, params.seed, nil,
+    ns_gen.simplex2_grid(
+    heightmap[:],
+    f32(f64(world_x) * f64(params.frequency)),
+    f32(f64(world_z) * f64(params.frequency)),
+    ck.CHUNK_EDGE, ck.CHUNK_EDGE,
+    params.frequency, params.frequency,
+    params.seed,
     )
 
     b_stone := params.blocks.stone != 0 ? params.blocks.stone : BLOCK_STONE

@@ -1,6 +1,5 @@
 package chunk_generation
 
-import "core:dynlib"
 import "core:fmt"
 import "core:mem"
 import geo "../planet/geoologial"
@@ -11,8 +10,6 @@ import rv "../planet/rivers"
 //         генератора и загрузка нативной библиотеки FastNoise2.
 // =============================================================================
 
-g_fn2:      FastNoise2_Lib
-g_fn2_meta: FN2_Meta
 
 Cascade_Slot :: struct {
     face:   geo.Cube_Face,
@@ -28,7 +25,6 @@ Cascade_Cache_Level :: struct {
 }
 
 Height_Cascade :: struct {
-    node:    FN2_Node,
     seed:    i32,
     planet:  geo.Geo_Planet_Params,
     geo_map: ^geo.Planet_Geo_Map,
@@ -37,80 +33,16 @@ Height_Cascade :: struct {
     levels:  [CASCADE_STEPS + 1]^Cascade_Cache_Level,
 }
 
-@(private = "file")
-fn2_load_sym :: proc(lib: dynlib.Library, name: string, ptr: ^$T) -> bool {
-    addr, found := dynlib.symbol_address(lib, name)
-    if !found {
-        fmt.eprintln("fn2_load: символ не найден:", name)
-        return false
-    }
-    ptr^ = cast(T)addr
-    return true
-}
 
-fn2_load :: proc(so_path: string) -> bool {
-    lib, ok := dynlib.load_library(so_path)
-    if !ok {
-        fmt.eprintln("fn2_load: не удалось загрузить", so_path)
-        return false
-    }
-    g_fn2.handle = lib
-
-    all_ok := true
-    if !fn2_load_sym(lib, "fnNewFromEncodedNodeTree", &g_fn2.new_from_tree)          do all_ok = false
-    if !fn2_load_sym(lib, "fnDeleteNodeRef",          &g_fn2.delete_node)            do all_ok = false
-    if !fn2_load_sym(lib, "fnGetActiveFeatureSet",    &g_fn2.get_active_feature_set) do all_ok = false
-    if !fn2_load_sym(lib, "fnGenUniformGrid2D",       &g_fn2.gen_uniform_grid_2d)    do all_ok = false
-    if !fn2_load_sym(lib, "fnGenUniformGrid3D",       &g_fn2.gen_uniform_grid_3d)    do all_ok = false
-
-    if !all_ok {
-        dynlib.unload_library(lib)
-        g_fn2.handle = nil
-    }
-    return all_ok
-}
-
-fn2_unload :: proc() {
-    if g_fn2.handle != nil {
-        dynlib.unload_library(g_fn2.handle)
-        g_fn2.handle = nil
-    }
-}
-
-fn2_meta_load :: proc() -> bool {
-    if g_fn2.handle == nil {
-        fmt.eprintln("fn2_meta_load: библиотека FastNoise2 не загружена")
-        return false
-    }
-    ok := true
-    if !fn2_load_sym(g_fn2.handle, "fnGetMetadataCount",   &g_fn2_meta.get_count)             do ok = false
-    if !fn2_load_sym(g_fn2.handle, "fnGetMetadataName",    &g_fn2_meta.get_name)              do ok = false
-    if !fn2_load_sym(g_fn2.handle, "fnNewFromMetadata",    &g_fn2_meta.new_from_metadata)     do ok = false
-    if !fn2_load_sym(g_fn2.handle, "fnGenPositionArray3D", &g_fn2_meta.gen_position_array_3d) do ok = false
-    return ok
-}
-
-fn2_new_node_by_name :: proc(want: string) -> FN2_Node {
-    count := g_fn2_meta.get_count()
-    for id in 0 ..< count {
-        if string(g_fn2_meta.get_name(id)) == want {
-            return g_fn2_meta.new_from_metadata(id, ~u32(0))
-        }
-    }
-    fmt.eprintln("fn2_new_node_by_name: узел не найден:", want)
-    return nil
-}
 
 height_cascade_init :: proc(
 c: ^Height_Cascade,
 geo_map: ^geo.Planet_Geo_Map,
-node: FN2_Node,
 seed: i32,
 planet: geo.Geo_Planet_Params,
 blocks := Gen_Block_Palette{},
 ) {
     if c == nil do return
-    c.node    = node
     c.seed    = seed
     c.planet  = planet
     c.geo_map = geo_map

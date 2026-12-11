@@ -1,6 +1,6 @@
 package geologial
 
-import "core:c"
+import "../../../noise"
 import "core:math"
 import "core:sync"
 
@@ -17,30 +17,19 @@ import "core:sync"
 // --- Шумы на сфере ---
 
 sphere_fbm :: proc(
-noise: Geo_Noise_API,
-out, tmp, vx, vy, vz, px, py, pz: []f32,
+out, tmp, vx, vy, vz: []f32,
 octaves: int,
 base_radius: f32,
 seed: i32,
 lac: f32 = 2.0,
 gain: f32 = 0.5,
 ) {
-    if noise.node == nil || noise.gen_pos_3d == nil do return
     n := len(out)
     total: f32 = 0
-    r := base_radius * FN2_SIMPLEX_SCALE
+    r := base_radius
     w: f32 = 1.0
     for o in 0 ..< octaves {
-        for i in 0 ..< n {
-            px[i] = vx[i] * r
-            py[i] = vy[i] * r
-            pz[i] = vz[i] * r
-        }
-        noise.gen_pos_3d(
-        noise.node, raw_data(tmp), c.int(n),
-        raw_data(px), raw_data(py), raw_data(pz),
-        0, 0, 0, c.int(seed + i32(o) * 101), nil,
-        )
+        noise.simplex3_pos_array(tmp, vx, vy, vz, seed + i32(o) * 101, r)
         for i in 0 ..< n {
             out[i] = (o == 0 ? 0 : out[i]) + w * tmp[i]
         }
@@ -53,33 +42,21 @@ gain: f32 = 0.5,
 }
 
 sphere_ridged_fbm :: proc(
-noise: Geo_Noise_API,
-out, tmp, vx, vy, vz, px, py, pz: []f32,
+out, tmp, vx, vy, vz: []f32,
 octaves: int,
 base_radius: f32,
 seed: i32,
 lac: f32 = 2.12,
 gain: f32 = 0.52,
 ) {
-    if noise.node == nil || noise.gen_pos_3d == nil do return
     n := len(out)
-    r := base_radius * FN2_SIMPLEX_SCALE
+    r := base_radius
     amp: f32 = 1.0
     total: f32 = 0.0
-
     for i in 0 ..< n do out[i] = 0.0
 
     for o in 0 ..< octaves {
-        for i in 0 ..< n {
-            px[i] = vx[i] * r
-            py[i] = vy[i] * r
-            pz[i] = vz[i] * r
-        }
-        noise.gen_pos_3d(
-        noise.node, raw_data(tmp), c.int(n),
-        raw_data(px), raw_data(py), raw_data(pz),
-        0, 0, 0, c.int(seed + i32(o) * 131), nil,
-        )
+        noise.simplex3_pos_array(tmp, vx, vy, vz, seed + i32(o) * 131, r)
         for i in 0 ..< n {
             sig := clamp(1.0 - abs(tmp[i]) * 1.35, 0.0, 1.0)
             sig = sig * sig
@@ -96,6 +73,7 @@ gain: f32 = 0.52,
     inv_total := 1.0 / max(total, 1e-6)
     for i in 0 ..< n do out[i] = clamp(out[i] * inv_total, 0.0, 1.0)
 }
+
 
 // --- Тектоника плит Вороного ---
 

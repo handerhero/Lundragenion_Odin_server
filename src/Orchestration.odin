@@ -245,8 +245,6 @@ world_generate :: proc(s: ^Server_State) -> bool {
 
     if !world.world_gen_init(
     &s.gen,
-    world.WORLD_GEN_SO_PATH,
-    world.WORLD_GEN_NODE_TREE,
     world.WORLD_GEN_SEED,
     world.WORLD_GEN_FREQUENCY,
     world.WORLD_GEN_BASE_HEIGHT,
@@ -257,7 +255,7 @@ world_generate :: proc(s: ^Server_State) -> bool {
     }
     s.init_flags.gen_inited = true
 
-    if !world.world_cascade_setup(&s.gen, world.WORLD_GEN_SO_PATH, world.WORLD_GEN_SEED, world.WORLD_SEA_LEVEL) {
+    if !world.world_cascade_setup(&s.gen, world.WORLD_GEN_SEED, world.WORLD_SEA_LEVEL) {
         fmt.eprintln("[server] КРИТИЧЕСКАЯ ОШИБКА: Не удалось настроить каскадную генерацию.")
         return false
     }

@@ -64,8 +64,6 @@ DEFAULT_PLANET :: Planet_Data{
     water_world               = WATER_WORLD_DEFAULT,
 }
 
-WORLD_GEN_SO_PATH         :: gen.FASTNOISE2_LIB_PATH
-WORLD_GEN_NODE_TREE       :: gen.WORLD_GEN_NODE_TREE
 WORLD_GEN_SEED            : i32 : 1337
 WORLD_GEN_FREQUENCY       : f32 : 0.01
 WORLD_GEN_BASE_HEIGHT     : f32 : 64

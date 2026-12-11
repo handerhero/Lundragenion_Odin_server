@@ -1,7 +1,5 @@
 package chunk_generation
 
-import "core:c"
-import "core:dynlib"
 import "core:math"
 import ck "../../chunk"
 import ct "../../contracts"
@@ -194,50 +192,8 @@ Chunk_Column_Scratch :: struct {
     max_water_y: i64,
 }
 
-FN2_SIMPLEX_SCALE :: geo.FN2_SIMPLEX_SCALE
-FN2_Node :: rawptr
-
-FN2_NewFromEncodedNodeTree_Proc :: #type proc "c" (encodedNodeTree: cstring, maxFeatureSet: u32) -> FN2_Node
-FN2_DeleteNodeRef_Proc          :: #type proc "c" (node: FN2_Node)
-FN2_GetActiveFeatureSet_Proc    :: #type proc "c" (node: FN2_Node) -> u32
-FN2_GenUniformGrid2D_Proc       :: #type proc "c" (
-node: FN2_Node, noiseOut: [^]f32,
-xOffset, yOffset: f32,
-xCount, yCount: c.int,
-xStepSize, yStepSize: f32,
-seed: c.int, outMinMax: [^]f32,
-)
-FN2_GenUniformGrid3D_Proc       :: #type proc "c" (
-node: FN2_Node, noiseOut: [^]f32,
-xOffset, yOffset, zOffset: f32,
-xCount, yCount, zCount: c.int,
-xStepSize, yStepSize, zStepSize: f32,
-seed: c.int, outMinMax: [^]f32,
-)
-
-FastNoise2_Lib :: struct {
-    handle:                 dynlib.Library,
-    new_from_tree:          FN2_NewFromEncodedNodeTree_Proc,
-    delete_node:            FN2_DeleteNodeRef_Proc,
-    get_active_feature_set: FN2_GetActiveFeatureSet_Proc,
-    gen_uniform_grid_2d:    FN2_GenUniformGrid2D_Proc,
-    gen_uniform_grid_3d:    FN2_GenUniformGrid3D_Proc,
-}
-
-FN2_GetMetadataCount_Proc   :: #type proc "c" () -> c.int
-FN2_GetMetadataName_Proc    :: #type proc "c" (id: c.int) -> cstring
-FN2_NewFromMetadata_Proc    :: #type proc "c" (id: c.int, maxFeatureSet: u32) -> FN2_Node
-FN2_GenPositionArray3D_Proc :: geo.FN2_GenPositionArray3D_Proc
-
-FN2_Meta :: struct {
-    get_count:             FN2_GetMetadataCount_Proc,
-    get_name:              FN2_GetMetadataName_Proc,
-    new_from_metadata:     FN2_NewFromMetadata_Proc,
-    gen_position_array_3d: FN2_GenPositionArray3D_Proc,
-}
 
 World_Gen_Params :: struct {
-    node:        FN2_Node,
     seed:        i32,
     frequency:   f32,
     base_height: f32,
