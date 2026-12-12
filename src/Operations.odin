@@ -9,6 +9,19 @@ import "world"
 import ct "contracts"
 import io "../server_io"
 import "registers"
+import inv "inventory"
+import interact "interacts"
+import prof "profiles"
+
+op_pack_block_deltas :: proc "contextless" (
+coords: []ct.Block_Coord_4D,
+blocks: []u16,
+dst: []io.Wire_Block_Delta,
+) {
+    for c, i in coords {
+        dst[i] = {coord = op_coord_to_wire(c), new_block = blocks[i]}
+    }
+}
 
 op_chunk_blocks :: #force_inline proc "contextless" (hdr: ^ck.Chunk_Header) -> []u16 {
     return ([^]ck.Block)(hdr.tiles)[:ck.CHUNK_BLOCK_COUNT]
@@ -249,7 +262,7 @@ op_step_exercise :: proc "contextless" (
 st: ^ecs.Entity_Stats,
 tr: ^ct.Training_State,
 skills: ^ct.Branch_Skills,
-morph: ^ct.Body_Morphology,
+morph: ^ct.Morphology_component,
 anima: ^ct.Anima_Vec,
 dt: f32,
 ) -> (keep_active: bool, stats_changed: bool, stam_gain: f32, limb_delta: f32, limb_kind: ct.Body_Part_Kind, branch_idx: u8) {
@@ -348,46 +361,6 @@ dt: f32,
     }
 
     return true, stats_changed, stam_gain, limb_delta, limb_kind, branch_idx
-}
-
-op_step_player_stats :: proc "contextless" (
-st: ^ecs.Entity_Stats,
-is_running: ^bool,
-run_drain_timer: ^f64,
-dt: f64,
-) -> (changed: bool) {
-    dt_f32 := f32(dt)
-
-    if is_running^ {
-        run_drain_timer^ -= dt
-        if run_drain_timer^ <= 0 {
-            is_running^ = false
-        }
-        if st.stamina > 0 {
-            st.stamina = max(f32(0), st.stamina - SPRINT_STAMINA_DRAIN * dt_f32)
-            changed = true
-        }
-        if st.hunger > 0 {
-            st.hunger = max(f32(0), st.hunger - (0.05 + SPRINT_HUNGER_DRAIN) * dt_f32)
-            changed = true
-        }
-    } else {
-        if st.stamina < st.max_stamina {
-            st.stamina = min(st.max_stamina, st.stamina + 8.0 * dt_f32)
-            changed = true
-        }
-        if st.hunger > 0 {
-            st.hunger = max(f32(0), st.hunger - 0.05 * dt_f32)
-            changed = true
-        }
-    }
-
-    if st.hp > 0 && st.hp < st.max_hp && st.hunger > st.max_hunger * 0.5 {
-        st.hp = min(st.max_hp, st.hp + 1.0 * dt_f32)
-        changed = true
-    }
-
-    return changed
 }
 
 op_eye_quant_pos :: #force_inline proc "contextless" (body_pos: world.Quant_Pos, eye_height_blocks: f64) -> world.Quant_Pos {
@@ -497,7 +470,7 @@ ext_dst: []ct.Extended_Block_Props,
 op_resolve_landing :: proc "contextless" (
 st: ^ecs.Entity_Stats,
 tr: ^ct.Training_State,
-morph: ^ct.Body_Morphology,
+morph: ^ct.Morphology_component,
 equip_load: f32,
 ) -> (stamina_used: f32, hp_damage: f32) {
     fall := tr.fall_blocks
@@ -560,4 +533,307 @@ run_spd: f32,
     }
     // Даже при экстремальном перегрузе и полном голоде остаётся положительная бесконечная скорость шага
     return walk_spd * (r_move / max(f32(0.01), 0.4 * factor))
+}
+
+op_build_gen_block_palette :: proc(bs: ^registers.Blocks_State) -> world.Gen_Block_Palette {
+    pick :: proc(bs: ^registers.Blocks_State, fallback: ck.Block, names: ..string) -> ck.Block {
+        for n in names {
+            if id, ok := registers.id_lookup(&bs.blocks.ids, n); ok do return id
+        }
+        return fallback
+    }
+    ids := bs.core_ids
+    return world.Gen_Block_Palette{
+        air        = ids.air,
+        stone      = ids.stone,
+        dirt       = ids.dirt,
+        grass      = ids.grass,
+        sand       = ids.sand,
+        snow       = ids.snow,
+        water      = ids.water,
+        ice        = pick(bs, ids.water, "base:ice"),
+        log        = pick(bs, ids.stone, "base:oak_log", "base:log"),
+        leaves     = pick(bs, ids.grass, "base:oak_leaves", "base:leaves"),
+        tall_grass = pick(bs, 0, "base:tall_grass"),
+        granite    = pick(bs, ids.stone, "base:granite"),
+        limestone  = pick(bs, ids.stone, "base:limestone"),
+        sandstone  = pick(bs, ids.stone, "base:sandstone"),
+        shale      = pick(bs, ids.stone, "base:shale"),
+        basalt     = pick(bs, ids.stone, "base:basalt"),
+        gravel     = pick(bs, ids.stone, "base:gravel"),
+        iron_ore   = pick(bs, 0, "base:iron_ore",   "base:hematite"),
+        coal_ore   = pick(bs, 0, "base:coal_ore",   "base:coal"),
+        copper_ore = pick(bs, 0, "base:copper_ore", "base:chalcopyrite"),
+        gold_ore   = pick(bs, 0, "base:gold_ore"),
+        sulfur_ore = pick(bs, 0, "base:sulfur_ore", "base:sulfur"),
+    }
+}
+
+op_item_def_to_net :: proc "contextless" (it: ct.Item_Def) -> io.Packet_Item_Def_Sync {
+    return io.Packet_Item_Def_Sync{
+        id                   = it.id,
+        max_stack            = it.max_stack,
+        slot_tags            = transmute(u32)it.slot_tags,
+        material_id          = u32(it.material_id),
+        place_block          = u16(it.place_block),
+        dig_power            = it.dig_power,
+        dig_tier             = it.dig_tier,
+        backpack_slots       = it.backpack_slots,
+        artifact_slots_bonus = it.artifact_slots_bonus,
+        base_phenomena       = it.base_phenomena,
+    }
+}
+
+op_blueprint_to_net :: proc "contextless" (
+bp: ct.Craft_Blueprint_Def,
+dst: []io.Wire_Blueprint_Ingredient,
+) -> io.Packet_Blueprint_Def_Sync {
+    for g, gi in bp.ingredients do dst[gi] = {g.item_id, g.count}
+    return io.Packet_Blueprint_Def_Sync{
+        id             = bp.id,
+        min_depth      = bp.min_depth,
+        result_item_id = bp.result_item_id,
+        result_count   = bp.result_count,
+        name           = bp.name,
+        ingredients    = dst[:len(bp.ingredients)],
+    }
+}
+
+op_artifice_resolve_craft :: proc(
+p: io.Packet_Artifice_Synthesize,
+report: ct.Synthesis_Report,
+activity: ^ct.Player_Activity_Stats,
+) -> Artifice_Craft_Decision {
+    activity.crafts_total += 1
+    if report.outcome == .Slag_Breakdown {
+        activity.crafts_slag += 1
+        return {is_slag = true}
+    }
+    if report.outcome == .Pure_Collapse do activity.crafts_pure += 1
+    else do activity.crafts_flawed += 1
+
+    base_id := p.target_item_id if p.target_item_id != 0 else u16(1)
+    return {
+        is_slag      = false,
+        base_item_id = base_id,
+        inst = ct.Crafted_Instance_Def{
+            base_item_id   = base_id,
+            depth          = p.depth,
+            outcome        = report.outcome,
+            max_durability = 250,
+            dig_power_mult = 1.0 + report.phenomena[ct.Phenomenon_Kind.Armor_Cleaving] * 0.01,
+            phenomena      = report.phenomena,
+        },
+    }
+}
+
+op_crafted_instance_to_net :: proc "contextless" (meta_id: u16, inst: ct.Crafted_Instance_Def) -> io.Packet_Crafted_Instance_Sync {
+    return io.Packet_Crafted_Instance_Sync{
+        instance_id    = meta_id,
+        base_item_id   = inst.base_item_id,
+        depth          = inst.depth,
+        outcome        = inst.outcome,
+        max_durability = inst.max_durability,
+        dig_power_mult = inst.dig_power_mult,
+        phenomena      = inst.phenomena,
+    }
+}
+
+op_apply_block_outcome :: proc(
+inventory: ^inv.Inventory,
+activity: ^ct.Player_Activity_Stats,
+out: interact.Interact_Outcome,
+item_view: ct.Item_Read_View,
+) -> (res: Block_Outcome_Sync) {
+    if out.kind == .Block_Broken {
+        activity.blocks_mined += 1
+        if out.drop_item_id != 0 {
+            inv.inventory_add_item(inventory, out.drop_item_id, out.drop_count, 0, 0, inv.DEFAULT_MAX_STACK, item_view)
+            res.sync_inventory = true
+        }
+        for i in 0 ..< out.extra_drop_count {
+            es := out.extra_drops[i]
+            inv.inventory_add_item(inventory, es.item_id, es.count, es.durability, es.meta, inv.DEFAULT_MAX_STACK, item_view)
+            res.sync_inventory = true
+        }
+    } else if out.kind == .Block_Placed && out.consume_held_item {
+        activity.blocks_placed += 1
+        if int(inventory.selected_slot) < ct.INVENTORY_HOTBAR_SLOTS {
+            inv.inventory_remove_from_slot(inventory, int(inventory.selected_slot), 1)
+            res.sync_hotbar = true
+        }
+    }
+    res.dirty_flags = true
+    return
+}
+
+op_apply_verified_move :: proc(
+entity: ecs.Entity,
+prev_q, new_q: world.Quant_Pos,
+is_grounded: bool,
+verdict: Move_Verdict,
+st: ^ecs.Entity_Stats,
+training: ^ct.Training_State,
+morph: ^ct.Morphology_component,
+equip_load: f32,
+) -> (eff: Move_Effects) {
+    dy_blocks := f32(new_q[1] - prev_q[1]) * f32(world.BLOCKS_PER_QUANT)
+    training.on_ground = is_grounded
+
+    if !is_grounded {
+        if dy_blocks < 0 do training.fall_blocks += -dy_blocks
+    } else if training.fall_blocks > 0 {
+        used_stam, dmg := op_resolve_landing(st, training, morph, equip_load)
+        if used_stam > 0 || dmg > 0 do eff.stats_changed = true
+    }
+
+    training.move_speed      = f32(verdict.horiz_spd)
+    training.move_hold_timer = SPRINT_HOLD_TIMEOUT
+
+    if verdict.vert_up > 0.05 {
+        st.stamina = max(f32(0), st.stamina - f32(verdict.vert_up) * 3.5)
+        eff.stats_changed = true
+    }
+
+    if verdict.horiz_spd > 0.25 && training.active_exercise != .None {
+        training.active_exercise = .None
+        eff.cancel_exercise = true
+        eff.stop_pkt = io.Packet_Exercise_State{
+            entity_id  = u32(entity),
+            kind       = .None,
+            active     = false,
+            fatigue    = training.fatigue,
+            efficiency = 1.0 - training.fatigue,
+        }
+    }
+    return
+}
+
+op_try_set_exercise :: proc "contextless" (
+entity: ecs.Entity,
+training: ^ct.Training_State,
+st: ecs.Entity_Stats,
+kind: ct.Exercise_Kind,
+start: bool,
+) -> (pkt: io.Packet_Exercise_State, allowed: bool) {
+    if !start || kind == .None {
+        training.active_exercise = .None
+    } else {
+        if training.move_speed > 0.35 || st.hunger < 12.0 || (kind != .Aether_Breathing && st.stamina <= 5.0) {
+            return {}, false
+        }
+        training.active_exercise = kind
+    }
+
+    return io.Packet_Exercise_State{
+        entity_id  = u32(entity),
+        kind       = training.active_exercise,
+        active     = training.active_exercise != .None,
+        fatigue    = training.fatigue,
+        efficiency = max(f32(0.1), 1.0 - training.fatigue),
+    }, true
+}
+
+op_step_player_stats_and_training :: proc(
+pl: ^Player,
+st: ^ecs.Entity_Stats,
+equip_load: f32,
+morph: ^ct.Morphology_component,
+anima: ^ct.Anima_Vec,
+dt: f64,
+) -> (eff: Stats_Step_Effects) {
+    changed, _ := op_step_movement_and_training(
+    st, &pl.training, &pl.skills, equip_load,
+    f32(physics.WALK_SPEED), f32(physics.RUN_SPEED), dt,
+    )
+
+    ex_limb_delta: f32
+    ex_limb_kind: ct.Body_Part_Kind
+    ex_branch: u8
+    if pl.training.active_exercise != .None {
+        keep, ex_changed, _, ld, lk, br := op_step_exercise(
+        st, &pl.training, &pl.skills, morph, anima, f32(dt),
+        )
+        ex_limb_delta, ex_limb_kind, ex_branch = ld, lk, br
+        if ex_changed do changed = true
+        if ld > 0     do eff.rebake_morph = true
+
+        if !keep {
+            eff.stop_exercise = true
+            eff.stop_pkt = io.Packet_Exercise_State{
+                entity_id  = u32(pl.entity),
+                kind       = .None,
+                active     = false,
+                fatigue    = pl.training.fatigue,
+                efficiency = max(f32(0.1), 1.0 - pl.training.fatigue),
+            }
+        }
+    }
+
+    if changed {
+        eff.stats_changed = true
+        pl.stats_dirty    = true
+        pl.profile_dirty  = true
+    }
+
+    pl.training.notify_timer += dt
+    if pl.training.notify_timer >= 0.5 && (pl.training.pending_stam_xp > 0.01 || ex_limb_delta > 0) {
+        pl.training.notify_timer = 0
+        gain := pl.training.pending_stam_xp
+        pl.training.pending_stam_xp = 0
+        eff.send_training = true
+        eff.training_pkt = io.Packet_Training_Progress{
+            entity_id         = u32(pl.entity),
+            max_stamina_gain  = gain,
+            total_max_stamina = st.max_stamina,
+            fatigue           = pl.training.fatigue,
+            branch            = ex_branch,
+            branch_skill      = pl.skills[ex_branch],
+            limb_kind         = ex_limb_kind,
+            limb_delta        = ex_limb_delta,
+        }
+    }
+
+    pl.stats_sync_timer += dt
+    if pl.stats_dirty && pl.stats_sync_timer >= STATS_SYNC_INTERVAL {
+        pl.stats_sync_timer = 0
+        pl.stats_dirty      = false
+        eff.send_stats_sync = true
+        eff.stats_pkt = io.Packet_Stats_Sync{
+            entity_id = u32(pl.entity),
+            stats     = prof.ecs_stats_to_net(st^),
+        }
+    }
+    return
+}
+
+op_auth_profile_hash :: proc "contextless" (loaded_hash, client_hash: string) -> (final_hash: string, ok: bool) {
+    if loaded_hash != "" && client_hash != loaded_hash do return "", false
+    if loaded_hash == "" && client_hash != ""          do return client_hash, true
+    return loaded_hash, true
+}
+
+op_build_join_accept :: proc "contextless" (entity: ecs.Entity) -> io.Packet_Join_Accept {
+    return io.Packet_Join_Accept{
+        entity_id       = u32(entity),
+        min_chunk_y     = world.WORLD_MIN_CHUNK_Y,
+        max_chunk_y     = world.WORLD_MAX_CHUNK_Y,
+        sea_level       = world.WORLD_SEA_LEVEL,
+        gravity         = physics.GRAVITY,
+        terminal_vel    = physics.TERMINAL_VELOCITY,
+        ground_friction = physics.GROUND_FRICTION,
+        air_control     = physics.AIR_CONTROL,
+        air_horiz_drag  = physics.AIR_HORIZ_DRAG,
+        jump_speed      = physics.JUMP_SPEED,
+        walk_speed      = physics.WALK_SPEED,
+        run_speed       = physics.RUN_SPEED,
+        eye_height      = physics.EYE_HEIGHT,
+    }
+}
+
+op_is_stop_command :: proc(raw: string) -> bool {
+    cmd := op_str_trim_ascii(raw)
+    return op_str_eq_fold(cmd, "stop") ||
+    op_str_eq_fold(cmd, "shutdown") ||
+    op_str_eq_fold(cmd, "exit")
 }

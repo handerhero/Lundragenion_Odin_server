@@ -7,7 +7,7 @@ import "ecs"
 import inv "inventory"
 import ct "contracts"
 import io "../server_io"
-import "registers"
+import ck "chunk"
 
 
 // ============================================================================
@@ -201,4 +201,31 @@ res_read_stdin :: proc(buf: []u8) -> (n: int, ok: bool) {
     read_n, err := os.read(os.stdin, buf)
     if err != nil || read_n == 0 do return 0, false
     return read_n, true
+}
+
+server_mem_chunk_codec_hooks :: proc() -> io.Chunk_Codec_Hooks {
+    return io.Chunk_Codec_Hooks{
+        max_encoded_bytes = ck.CODEC_MAX_ENCODED,
+        alloc_scratch     = proc() -> rawptr { return new(ck.Chunk_Codec_Scratch) },
+        free_scratch      = proc(ptr: rawptr) { free(ptr) },
+        encode_blocks     = proc(blocks: []u16, dst: []u8, sc: rawptr) -> (int, bool) {
+            enc, ok := ck.chunk_encode_blocks(blocks, dst, (^ck.Chunk_Codec_Scratch)(sc))
+            return len(enc), ok
+        },
+        decode_blocks     = proc(src: []u8, dst: []u16) -> bool {
+            return ck.chunk_decode_blocks(src, dst)
+        },
+    }
+}
+
+server_mem_temp_blueprint_ingredients :: proc(n: int) -> []io.Wire_Blueprint_Ingredient {
+    return make([]io.Wire_Blueprint_Ingredient, n, context.temp_allocator)
+}
+
+server_mem_temp_block_deltas :: proc(n: int) -> []io.Wire_Block_Delta {
+    return make([]io.Wire_Block_Delta, n, context.temp_allocator)
+}
+
+server_mem_temp_u16 :: proc(n: int) -> []u16 {
+    return make([]u16, n, context.temp_allocator)
 }

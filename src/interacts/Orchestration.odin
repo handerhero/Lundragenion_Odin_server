@@ -4,50 +4,8 @@ import ck "../chunk"
 import ct "../contracts"
 import "../world"
 
-@(private = "file")
-get_block_at_4d :: proc(store: ^ck.Chunk_Store, c: ct.Block_Coord_4D) -> (blk: ct.Block, hdr: ^ck.Chunk_Header, ok: bool) {
-    coord := ck.Chunk_Coord{
-        i32(c.x >> ct.CHUNK_SHIFT),
-        i32(c.y >> ct.CHUNK_SHIFT),
-        i32(c.z >> ct.CHUNK_SHIFT),
-        i32(c.w >> ct.CHUNK_SHIFT),
-    }
-    hdr = ck.chunk_find(store, coord)
-    if hdr == nil do return 0, nil, false
-    blk = ck.chunk_get_block(hdr, int(c.x & ct.CHUNK_MASK), int(c.y & ct.CHUNK_MASK), int(c.z & ct.CHUNK_MASK))
-    return blk, hdr, true
-}
 
-@(private = "file")
-set_block_at_4d :: proc(store: ^ck.Chunk_Store, c: ct.Block_Coord_4D, blk: ct.Block) -> bool {
-    coord := ck.Chunk_Coord{
-        i32(c.x >> ct.CHUNK_SHIFT),
-        i32(c.y >> ct.CHUNK_SHIFT),
-        i32(c.z >> ct.CHUNK_SHIFT),
-        i32(c.w >> ct.CHUNK_SHIFT),
-    }
-    hdr := ck.chunk_find(store, coord)
-    if hdr == nil do return false
-    // Запись в тайлы чанка (при наличии ck.chunk_set_block замените на вызов сеттера)
-    idx := int(c.x & ct.CHUNK_MASK) + int(c.z & ct.CHUNK_MASK) * ct.CHUNK_EDGE + int(c.y & ct.CHUNK_MASK) * ct.CHUNK_EDGE * ct.CHUNK_EDGE
-    ([^]ct.Block)(hdr.tiles)[idx] = blk
-    return true
-}
 
-@(private = "file")
-push_changed :: proc(out: ^Interact_Outcome, c: ct.Block_Coord_4D) {
-    if out.changed_count < len(out.changed_coords) {
-        out.changed_coords[out.changed_count] = c
-        out.changed_count += 1
-    }
-}
-
-@(private = "file")
-tag_has :: #force_inline proc "contextless" (m: ct.Tag_Mask, tag: ct.Tag_Id) -> bool {
-    idx := u32(tag)
-    if idx >= ct.MAX_TAGS do return false
-    return (m[idx >> 6] & (u64(1) << (idx & 63))) != 0
-}
 
 // 1. КОПАНИЕ / ЛОМАНИЕ (включая 2-блочные двери и расстыковку двойных сундуков)
 interact_mine_step :: proc(

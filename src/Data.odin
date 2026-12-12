@@ -58,33 +58,6 @@ Mod_Desc :: struct {
     on_exit:             #type proc(mod_state: rawptr),
 }
 
-Core_Packet_Ids :: struct {
-// База (1..14)
-    join, spawn, move, chat, chunk, chunk_request, view_radius,
-    join_accept, join_reject, stats_sync, inventory_sync,
-    inventory_slot, select_slot, inventory_action: io.Packet_Id,
-
-    // 4D и жизненный цикл (15..18)
-    chunk_4d, chunk_request_4d, client_frame_4d, despawn: io.Packet_Id,
-
-    // Каталоги (19..23)
-    item_def_sync, item_def_name, material_def_sync, blueprint_def_sync, catalog_sync_done: io.Packet_Id,
-
-    // Крафт и статистика (24..27)
-    artifice_synthesize, artifice_report, crafted_instance_sync, character_sheet_sync: io.Packet_Id,
-
-    // Блоки, двери, сундуки (28..34)
-    block_action, block_mining_progress, block_delta, block_batch_delta,
-    chest_open, chest_slot, chest_action: io.Packet_Id,
-
-    // 3 сверхтипа ECS (35..40)
-    entity_materia_sync, entity_morphology_sync, soul_state_sync,
-    soul_action, body_hit_event, vessel_state_sync: io.Packet_Id,
-
-    // Упражнения и прокачка (41..43)
-    exercise_command, exercise_state, training_progress: io.Packet_Id,
-}
-
 Server_Init_Flags :: struct {
     mem_inited:        bool,
     artifice_inited:   bool,
@@ -148,7 +121,7 @@ Server_State :: struct {
 
     // Сеть
     net_reg:          io.Net_Registry,
-    net_ids:          Core_Packet_Ids,
+    net_ids:          io.Core_Packet_Ids,
     net_channels:     [dynamic]network.Channel_Config,
     wire_scratch:     [dynamic]byte,
 
@@ -167,4 +140,33 @@ Server_State :: struct {
     players:          map[net.Endpoint]Player,
     entities:         ecs.World,
     tick_counter:     u64,
+}
+
+Artifice_Craft_Decision :: struct {
+    is_slag:      bool,
+    base_item_id: u16,
+    inst:         ct.Crafted_Instance_Def,
+}
+
+Block_Outcome_Sync :: struct {
+    sync_inventory: bool,
+    sync_hotbar:    bool,
+    dirty_flags:    bool,
+}
+
+Move_Effects :: struct {
+    stats_changed:   bool,
+    cancel_exercise: bool,
+    stop_pkt:        io.Packet_Exercise_State,
+}
+
+Stats_Step_Effects :: struct {
+    stats_changed:   bool,
+    rebake_morph:    bool,
+    stop_exercise:   bool,
+    stop_pkt:        io.Packet_Exercise_State,
+    send_training:   bool,
+    training_pkt:    io.Packet_Training_Progress,
+    send_stats_sync: bool,
+    stats_pkt:       io.Packet_Stats_Sync,
 }

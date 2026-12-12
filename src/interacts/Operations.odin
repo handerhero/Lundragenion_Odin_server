@@ -1,8 +1,53 @@
 package interact
 
 import "core:math"
-import ct "../contracts"
 import "../world"
+import ck "../chunk"
+import ct "../contracts"
+
+get_block_at_4d :: proc(store: ^ck.Chunk_Store, c: ct.Block_Coord_4D) -> (blk: ct.Block, hdr: ^ck.Chunk_Header, ok: bool) {
+    coord := ck.Chunk_Coord{
+        i32(c.x >> ct.CHUNK_SHIFT),
+        i32(c.y >> ct.CHUNK_SHIFT),
+        i32(c.z >> ct.CHUNK_SHIFT),
+        i32(c.w >> ct.CHUNK_SHIFT),
+    }
+    hdr = ck.chunk_find(store, coord)
+    if hdr == nil do return 0, nil, false
+    blk = ck.chunk_get_block(hdr, int(c.x & ct.CHUNK_MASK), int(c.y & ct.CHUNK_MASK), int(c.z & ct.CHUNK_MASK))
+    return blk, hdr, true
+}
+
+
+set_block_at_4d :: proc(store: ^ck.Chunk_Store, c: ct.Block_Coord_4D, blk: ct.Block) -> bool {
+    coord := ck.Chunk_Coord{
+        i32(c.x >> ct.CHUNK_SHIFT),
+        i32(c.y >> ct.CHUNK_SHIFT),
+        i32(c.z >> ct.CHUNK_SHIFT),
+        i32(c.w >> ct.CHUNK_SHIFT),
+    }
+    hdr := ck.chunk_find(store, coord)
+    if hdr == nil do return false
+    // Запись в тайлы чанка (при наличии ck.chunk_set_block замените на вызов сеттера)
+    idx := int(c.x & ct.CHUNK_MASK) + int(c.z & ct.CHUNK_MASK) * ct.CHUNK_EDGE + int(c.y & ct.CHUNK_MASK) * ct.CHUNK_EDGE * ct.CHUNK_EDGE
+    ([^]ct.Block)(hdr.tiles)[idx] = blk
+    return true
+}
+
+
+push_changed :: proc(out: ^Interact_Outcome, c: ct.Block_Coord_4D) {
+    if out.changed_count < len(out.changed_coords) {
+        out.changed_coords[out.changed_count] = c
+        out.changed_count += 1
+    }
+}
+
+
+tag_has :: #force_inline proc "contextless" (m: ct.Tag_Mask, tag: ct.Tag_Id) -> bool {
+    idx := u32(tag)
+    if idx >= ct.MAX_TAGS do return false
+    return (m[idx >> 6] & (u64(1) << (idx & 63))) != 0
+}
 
 op_normalize_coord_4d :: proc "contextless" (bx, by, bz, bw: i64) -> (ct.Block_Coord_4D, bool) {
     cy := i32(by >> ct.CHUNK_SHIFT)
@@ -161,4 +206,62 @@ to_player: bool,
     }
     src^, dst^ = dst^, src^
     return true
+}
+
+op_read_changed_blocks :: proc(store: ^ck.Chunk_Store, coords: []ct.Block_Coord_4D, dst_blocks: []u16) {
+    for c, i in coords {
+        blk, _, ok := get_block_at_4d(store, c)
+        dst_blocks[i] = u16(blk) if ok else 0
+    }
+}
+
+op_fill_chest_open_slots :: proc(
+ext: ^Extended_Store,
+coord: ct.Block_Coord_4D,
+dst: []ct.Item_Slot,
+) -> (kind: ct.Extended_Kind, is_paired: bool, count: int, ok: bool) {
+    rec, has := ext_store_get(ext, coord)
+    if !has do return .None, false, 0, false
+
+    total := ct.EXTENDED_BANK_SLOTS * (2 if rec.is_paired else 1)
+    if len(dst) < total do return .None, false, 0, false
+
+    copy(dst[:ct.EXTENDED_BANK_SLOTS], rec.bank[:])
+    if rec.is_paired {
+        if p_rec, p_has := ext_store_get(ext, rec.partner); p_has {
+            copy(dst[ct.EXTENDED_BANK_SLOTS:total], p_rec.bank[:])
+        }
+    }
+    return rec.kind, rec.is_paired, total, true
+}
+
+chest_apply_transfer :: proc(
+ext: ^Extended_Store,
+coord: ct.Block_Coord_4D,
+chest_slot: int,
+inventory: ^ct.Inventory,
+player_slot: int,
+to_player: bool,
+) -> (new_chest_item: ct.Item_Slot, ok: bool) {
+    rec, has := ext_store_get(ext, coord)
+    if !has do return {}, false
+
+    sec_bank: ^[ct.EXTENDED_BANK_SLOTS]ct.Item_Slot = nil
+    if rec.is_paired {
+        if p_rec, p_has := ext_store_get(ext, rec.partner); p_has {
+            sec_bank = &p_rec.bank
+        }
+    }
+
+    if !op_chest_transfer_to_player(&rec.bank, sec_bank, chest_slot, inventory, player_slot, to_player) {
+        return {}, false
+    }
+
+    if chest_slot < ct.EXTENDED_BANK_SLOTS {
+        return rec.bank[chest_slot], true
+    }
+    if sec_bank != nil {
+        return sec_bank[chest_slot - ct.EXTENDED_BANK_SLOTS], true
+    }
+    return {}, false
 }

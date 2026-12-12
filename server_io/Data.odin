@@ -590,3 +590,22 @@ CORE_PACKET_DEFS :: [?]Packet_Def_Meta{
     {42, "base:exercise_state",    .Server_To_Client, "base:reliable",   Packet_Exercise_State},
     {43, "base:training_progress", .Server_To_Client, "base:unreliable", Packet_Training_Progress},
 }
+
+Core_Packet_Ids :: struct {
+    join, spawn, move, chat, chunk, chunk_request, view_radius: Packet_Id,
+    join_accept, join_reject, stats_sync, inventory_sync:       Packet_Id,
+    inventory_slot, select_slot, inventory_action:              Packet_Id,
+    chunk_4d, chunk_request_4d, client_frame_4d, despawn:       Packet_Id,
+    item_def_sync, item_def_name, material_def_sync:            Packet_Id,
+    blueprint_def_sync, catalog_sync_done:                      Packet_Id,
+    artifice_synthesize, artifice_report:                       Packet_Id,
+    crafted_instance_sync, character_sheet_sync:                Packet_Id,
+    block_action, block_mining_progress:                        Packet_Id,
+    block_delta, block_batch_delta:                             Packet_Id,
+    chest_open, chest_slot, chest_action:                       Packet_Id,
+    entity_materia_sync, entity_morphology_sync:                Packet_Id,
+    soul_state_sync, soul_action, body_hit_event:               Packet_Id,
+    vessel_state_sync:                                          Packet_Id,
+    exercise_command, exercise_state, training_progress:        Packet_Id,
+}
+

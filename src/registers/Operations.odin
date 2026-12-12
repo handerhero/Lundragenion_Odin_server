@@ -1,11 +1,18 @@
 package registers
 
+import ct "../contracts"
 import "base:runtime"
 import "core:encoding/json"
 
 // ============================================================================
 // [Operations :: Pure Helpers] — Строки, сортировка, буферы на стеке
 // ============================================================================
+
+op_register_core_components :: proc(b: ^Blocks_State) {
+    component_register(&b.blocks.props, ct.Dig_Props,            "base:dig",      "dig")
+    component_register(&b.blocks.props, ct.Active_Block_Props,   "base:active",   "active")
+    component_register(&b.blocks.props, ct.Extended_Block_Props, "base:extended", "extended")
+}
 
 op_err_none :: #force_inline proc "contextless" () -> Error {
     return Error{kind = .None}

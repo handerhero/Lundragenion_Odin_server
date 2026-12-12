@@ -18,6 +18,28 @@ tag_has :: #force_inline proc "contextless" (m: ct.Tag_Mask, tag: ct.Tag_Id) -> 
     return (m[idx >> 6] & (u64(1) << (idx & 63))) != 0
 }
 
+@(private = "file")
+pos_axis :: #force_inline proc "contextless" (p: ^ct.Position_component, axis: int) -> ^i64 {
+    switch axis {
+    case 0: return &p.x
+    case 1: return &p.y
+    case 2: return &p.z
+    case 3: return &p.w
+    }
+    return &p.x
+}
+
+@(private = "file")
+vel_axis :: #force_inline proc "contextless" (v: ^ct.Velocity_component, axis: int) -> ^f64 {
+    switch axis {
+    case 0: return &v.x
+    case 1: return &v.y
+    case 2: return &v.z
+    case 3: return &v.w
+    }
+    return &v.x
+}
+
 solid_at_view :: proc "contextless" (
 store: ^ck.Chunk_Store,
 view: ct.Blocks_Read_View,
@@ -64,8 +86,9 @@ size: [4]i64,
 store: ^ck.Chunk_Store,
 view: ct.Blocks_Read_View,
 cache: ^Chunk_Cache = nil,
-skin: i64 = 1,
+skin: i64 = SKIN,
 ) -> bool {
+    if store == nil do return false
     if size[0] <= 0 || size[1] <= 0 || size[2] <= 0 || size[3] <= 0 do return false
 
     half_x := size[0] / 2
@@ -107,62 +130,60 @@ skin: i64 = 1,
     return false
 }
 
-get_entity_position :: proc "contextless" (w: ^ecs.World, e: ct.Entity) -> (ct.Quant_Pos, bool) {
-    blk, lane, ok := ecs.entity_lane(w, e)
-    if !ok do return {}, false
-    return {
-        w.positions[blk].x[lane],
-        w.positions[blk].y[lane],
-        w.positions[blk].z[lane],
-        w.positions[blk].w[lane],
-    }, true
-}
-
-set_entity_position :: proc "contextless" (w: ^ecs.World, e: ct.Entity, q: ct.Quant_Pos) -> bool {
-    blk, lane, ok := ecs.entity_lane(w, e)
-    if !ok do return false
-    w.positions[blk].x[lane] = q[0]
-    w.positions[blk].y[lane] = q[1]
-    w.positions[blk].z[lane] = q[2]
-    w.positions[blk].w[lane] = q[3]
-    return true
-}
-
-body_overlaps_solid :: #force_inline proc "contextless" (
-b: ^Body,
+components_overlaps_solid :: #force_inline proc "contextless" (
+pos: ct.Position_component,
+size: ct.AABB_component,
 store: ^ck.Chunk_Store,
 view: ct.Blocks_Read_View,
 cache: ^Chunk_Cache = nil,
 ) -> bool {
-    return quants_overlaps_solid(b.pos, {b.size.x, b.size.y, b.size.z, b.size.w}, store, view, cache, SKIN)
+    return quants_overlaps_solid({pos.x, pos.y, pos.z, pos.w}, {size.x, size.y, size.z, size.w}, store, view, cache, SKIN)
 }
 
-body_step :: proc "contextless" (
-b: ^Body,
+entity_overlaps_solid :: proc "contextless" (
+w: ^ecs.World,
+e: ct.Entity,
+store: ^ck.Chunk_Store,
+view: ct.Blocks_Read_View,
+cache: ^Chunk_Cache = nil,
+) -> (overlaps: bool, ok: bool) {
+    idx, found := ecs.entity_index(w, e)
+    if !found do return false, false
+    return components_overlaps_solid(w.positions[idx], w.aabbs[idx], store, view, cache), true
+}
+
+step_components :: proc "contextless" (
+pos: ^ct.Position_component,
+vel: ^ct.Velocity_component,
+size: ct.AABB_component,
+flags: ^ct.Phys_Flags_component,
 store: ^ck.Chunk_Store,
 view: ct.Blocks_Read_View,
 dt: f64,
 cache: ^Chunk_Cache = nil,
 ) {
-    if (b.flags & FLAG_IS_STATIC) != 0 do return
+    if pos == nil || vel == nil || flags == nil || store == nil || dt <= 0 do return
+    if (flags.v & FLAG_IS_STATIC) != 0 do return
+    if size.x <= 0 || size.y <= 0 || size.z <= 0 || size.w <= 0 do return
 
-    b.vel[1] = max(-TERMINAL_VELOCITY, b.vel[1] - GRAVITY * dt)
-    if (b.flags & FLAG_ON_GROUND) == 0 {
-        drag := math.exp(-AIR_HORIZ_DRAG * dt)
-        b.vel[0] *= drag
-        b.vel[2] *= drag
-    }
-
-    b.pos[3] += i64(math.round(b.vel[3] * dt * f64(ct.QUANTS_PER_BLOCK)))
-
-    if body_overlaps_solid(b, store, view, cache) {
-        b.flags |= FLAG_IN_SOLID
+    if components_overlaps_solid(pos^, size, store, view, cache) {
+        flags.v |= FLAG_IN_SOLID
+        flags.v &= ~u32(FLAG_ON_GROUND)
         return
     }
-    b.flags &= ~u32(FLAG_IN_SOLID)
+    flags.v &= ~u32(FLAG_IN_SOLID)
+
+    vel.y = max(-TERMINAL_VELOCITY, vel.y - GRAVITY * dt)
+    if (flags.v & FLAG_ON_GROUND) == 0 {
+        drag := math.exp(-AIR_HORIZ_DRAG * dt)
+        vel.x *= drag
+        vel.z *= drag
+    }
 
     move_axis :: proc "contextless" (
-    b: ^Body,
+    pos: ^ct.Position_component,
+    vel: ^ct.Velocity_component,
+    size: ct.AABB_component,
     axis: int,
     delta_q: i64,
     store: ^ck.Chunk_Store,
@@ -171,59 +192,89 @@ cache: ^Chunk_Cache = nil,
     ) -> bool {
         if delta_q == 0 do return false
         max_step := max(i64(1), i64(f64(ct.QUANTS_PER_BLOCK) * MAX_SUBSTEP))
+        p_ax := pos_axis(pos, axis)
+        v_ax := vel_axis(vel, axis)
 
         rem := delta_q
         for rem != 0 {
             d := clamp(rem, -max_step, max_step)
             rem -= d
 
-            b.pos[axis] += d
-            if body_overlaps_solid(b, store, view, cache) {
-                b.pos[axis] -= d
+            p_ax^ += d
+            if components_overlaps_solid(pos^, size, store, view, cache) {
+                p_ax^ -= d
                 lo: i64 = 0
                 hi: i64 = abs(d)
                 dir: i64 = 1 if d > 0 else -1
                 for lo < hi {
                     mid := (lo + hi + 1) / 2
-                    b.pos[axis] += dir * mid
-                    hit := body_overlaps_solid(b, store, view, cache)
-                    b.pos[axis] -= dir * mid
+                    p_ax^ += dir * mid
+                    hit := components_overlaps_solid(pos^, size, store, view, cache)
+                    p_ax^ -= dir * mid
                     if hit {
                         hi = mid - 1
                     } else {
                         lo = mid
                     }
                 }
-                b.pos[axis] += dir * lo
-                b.vel[axis] = 0
+                p_ax^ += dir * lo
+                v_ax^ = 0
                 return true
             }
         }
         return false
     }
 
-    dq := [3]i64{
-        i64(math.round(b.vel[0] * dt * f64(ct.QUANTS_PER_BLOCK))),
-        i64(math.round(b.vel[1] * dt * f64(ct.QUANTS_PER_BLOCK))),
-        i64(math.round(b.vel[2] * dt * f64(ct.QUANTS_PER_BLOCK))),
+    dq := [4]i64{
+        i64(math.round(vel.x * dt * f64(ct.QUANTS_PER_BLOCK))),
+        i64(math.round(vel.y * dt * f64(ct.QUANTS_PER_BLOCK))),
+        i64(math.round(vel.z * dt * f64(ct.QUANTS_PER_BLOCK))),
+        i64(math.round(vel.w * dt * f64(ct.QUANTS_PER_BLOCK))),
     }
 
-    _ = move_axis(b, 0, dq[0], store, view, cache)
-    _ = move_axis(b, 2, dq[2], store, view, cache)
+    _ = move_axis(pos, vel, size, 0, dq[0], store, view, cache)
+    _ = move_axis(pos, vel, size, 2, dq[2], store, view, cache)
+    _ = move_axis(pos, vel, size, 3, dq[3], store, view, cache)
 
-    hit_y := move_axis(b, 1, dq[1], store, view, cache)
+    hit_y := move_axis(pos, vel, size, 1, dq[1], store, view, cache)
     if hit_y && dq[1] <= 0 {
-        b.flags |= FLAG_ON_GROUND
+        flags.v |= FLAG_ON_GROUND
+    } else if vel.y > 0 {
+        flags.v &= ~u32(FLAG_ON_GROUND)
     } else {
-        b.pos[1] -= 1
-        on_ground := body_overlaps_solid(b, store, view, cache)
-        b.pos[1] += 1
+        probe_dist := i64(SKIN + 1)
+        pos.y -= probe_dist
+        on_ground := components_overlaps_solid(pos^, size, store, view, cache)
+        pos.y += probe_dist
         if on_ground {
-            b.flags |= FLAG_ON_GROUND
+            flags.v |= FLAG_ON_GROUND
         } else {
-            b.flags &= ~u32(FLAG_ON_GROUND)
+            flags.v &= ~u32(FLAG_ON_GROUND)
         }
     }
+}
+
+step_entity :: proc "contextless" (
+w: ^ecs.World,
+e: ct.Entity,
+store: ^ck.Chunk_Store,
+view: ct.Blocks_Read_View,
+dt: f64,
+cache: ^Chunk_Cache = nil,
+) -> bool {
+    idx, ok := ecs.entity_index(w, e)
+    if !ok do return false
+    step_components(
+    &w.positions[idx],
+    &w.velocities[idx],
+    w.aabbs[idx],
+    &w.phys_flags[idx],
+    store,
+    view,
+    dt,
+    cache,
+    )
+    return true
 }
 
 system_step :: proc "contextless" (
@@ -232,23 +283,54 @@ store: ^ck.Chunk_Store,
 view: ct.Blocks_Read_View,
 dt: f64,
 ) {
-    if w == nil || store == nil do return
+    if w == nil || store == nil || dt <= 0 do return
     cache: Chunk_Cache
     for i in 0 ..< len(w.dense) {
-        blk, lane := i / 4, i % 4
-        pos, vel, bb, fl := &w.positions[blk], &w.velocities[blk], &w.aabbs[blk], &w.flags[blk]
-
-        body := Body{
-            pos   = {pos.x[lane], pos.y[lane], pos.z[lane], pos.w[lane]},
-            vel   = {vel.x[lane], vel.y[lane], vel.z[lane], vel.w[lane]},
-            size  = {x = bb.x[lane], y = bb.y[lane], z = bb.z[lane], w = bb.w[lane]},
-            flags = fl.v[lane],
-        }
-
-        body_step(&body, store, view, dt, &cache)
-
-        pos.x[lane], pos.y[lane], pos.z[lane], pos.w[lane] = body.pos[0], body.pos[1], body.pos[2], body.pos[3]
-        vel.x[lane], vel.y[lane], vel.z[lane], vel.w[lane] = body.vel[0], body.vel[1], body.vel[2], body.vel[3]
-        fl.v[lane] = body.flags
+        step_components(
+        &w.positions[i],
+        &w.velocities[i],
+        w.aabbs[i],
+        &w.phys_flags[i],
+        store,
+        view,
+        dt,
+        &cache,
+        )
     }
+}
+
+is_components_grounded :: proc "contextless" (
+pos: ct.Position_component,
+size: ct.AABB_component,
+store: ^ck.Chunk_Store,
+view: ct.Blocks_Read_View,
+cache: ^Chunk_Cache = nil,
+) -> bool {
+    probe := pos
+    probe.y -= max(i64(SKIN + 1), ct.QUANTS_PER_BLOCK / 12)
+    return components_overlaps_solid(probe, size, store, view, cache)
+}
+
+is_entity_grounded :: proc "contextless" (
+w: ^ecs.World,
+e: ct.Entity,
+store: ^ck.Chunk_Store,
+view: ct.Blocks_Read_View,
+cache: ^Chunk_Cache = nil,
+) -> (grounded: bool, ok: bool) {
+    idx, found := ecs.entity_index(w, e)
+    if !found do return false, false
+    return is_components_grounded(w.positions[idx], w.aabbs[idx], store, view, cache), true
+}
+
+get_entity_position :: proc "contextless" (w: ^ecs.World, e: ct.Entity) -> (ct.Quant_Pos, bool) {
+    return ecs.get_entity_position(w, e)
+}
+
+set_entity_position :: proc "contextless" (w: ^ecs.World, e: ct.Entity, q: ct.Quant_Pos) -> bool {
+    return ecs.set_entity_position(w, e, q)
+}
+
+aabb_to_4d :: #force_inline proc "contextless" (s: ct.AABB_component) -> [4]i64 {
+    return {s.x, s.y, s.z, s.w}
 }

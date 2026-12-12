@@ -468,7 +468,7 @@ Body_Part :: struct {
     materia:     Materia_Vec, // Физические свойства самой этой части тела
 }
 
-Body_Morphology :: struct {
+Morphology_component :: struct {
     count: u8,
     parts: [MAX_BODY_PARTS]Body_Part,
 }
@@ -516,4 +516,44 @@ Training_State :: struct {
     notify_timer:    f64,
     on_ground:       bool,
     fall_blocks:     f32,
+}
+
+Position_component :: struct {
+    x, y, z, w: i64,
+}
+
+Velocity_component :: struct {
+    x, y, z, w: f64,
+}
+
+AABB_component :: struct {
+    x, y, z, w: i64,
+}
+
+Phys_Flags_component :: struct {
+    v: u32,
+}
+
+Kind_Mask_component :: struct {
+    v: u32,
+}
+
+Stats_component :: struct {
+    hp, max_hp:           f32,
+    stamina, max_stamina: f32,
+    hunger, max_hunger:   f32,
+    oxygen, max_oxygen:   f32,
+    level:                u16,
+    xp:                   u32,
+}
+
+Materia_component :: struct {
+    mass, density, rigidity, elasticity, form_factor, mana_conduct: f32,
+}
+
+Soma_component :: struct {
+    avg_rigidity, avg_mana_cond:                    f32,
+    vital_sum, manip_sum, loco_sum, perc_sum, cost: f32,
+    hands:                                          u8,
+    soul_id:                                        Soul_Id, // INVALID_SOUL, если тело пустое/труп
 }
