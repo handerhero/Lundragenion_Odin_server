@@ -4,40 +4,51 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import ct "../contracts"
 
 // [Memory :: Physical]
 profile_destroy :: proc(p: ^Player_Profile) {
     if p == nil do return
     delete(p.nickname)
-    delete(p.hash_key)
+    delete(p.auth_pub)
+    mem_exts_free(p.extensions)
     delete(p.inventory)
     p^ = {}
 }
 
 mem_profile_alloc_strings :: proc(p: ^Player_Profile, nick, hash_key: string) {
     p.nickname = strings.clone(nick)
-    p.hash_key = strings.clone(hash_key)
+    p.auth_pub = strings.clone(hash_key)
 }
 
-mem_items_alloc_for_save :: proc(player_inv: ^ct.Inventory) -> []Profile_Item_Save {
-    items := make([dynamic]Profile_Item_Save)
-    for slot, idx in player_inv.slots {
-        if slot.item_id != 0 && slot.count != 0 {
-            append(&items, Profile_Item_Save{
-                slot       = u16(idx),
-                item_id    = slot.item_id,
-                count      = slot.count,
-                durability = slot.durability,
-                meta       = slot.meta,
-            })
-        }
-    }
-    return items[:]
+mem_items_alloc :: proc(count: int) -> []Profile_Item_Save {
+    if count <= 0 do return nil
+    return make([]Profile_Item_Save, count)
 }
 
 mem_items_free :: proc(items: []Profile_Item_Save) {
     if items != nil do delete(items)
+}
+
+mem_exts_alloc :: proc(count: int) -> []Profile_Ext_Save {
+    if count <= 0 do return nil
+    return make([]Profile_Ext_Save, count)
+}
+
+mem_ext_alloc_payload :: proc(name_len, masks_len, data_len: int) -> (name_buf: []u8, masks_buf: []u32, data_buf: []u8) {
+    if name_len > 0  do name_buf  = make([]u8, name_len)
+    if masks_len > 0 do masks_buf = make([]u32, masks_len)
+    if data_len > 0  do data_buf  = make([]u8, data_len)
+    return
+}
+
+mem_exts_free :: proc(exts: []Profile_Ext_Save) {
+    if exts == nil do return
+    for &e in exts {
+        delete(e.name)
+        delete(e.slot_masks)
+        delete(e.data)
+    }
+    delete(exts)
 }
 
 mem_bytes_free :: proc(data: []u8) {

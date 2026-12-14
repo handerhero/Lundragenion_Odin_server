@@ -42,7 +42,7 @@ op_packet_channel :: #force_inline proc "contextless" (r: ^Net_Registry, id: Pac
 op_resolve_core_packet_ids :: proc(r: ^Net_Registry, ids: ^Core_Packet_Ids) -> bool {
     Entry :: struct { name: string, dst: ^Packet_Id }
     table := [?]Entry{
-        {"base:join",                   &ids.join},
+        {"base:auth_hello",        &ids.auth_hello},
         {"base:spawn",                  &ids.spawn},
         {"base:move",                   &ids.move},
         {"base:chat",                   &ids.chat},
@@ -85,6 +85,8 @@ op_resolve_core_packet_ids :: proc(r: ^Net_Registry, ids: ^Core_Packet_Ids) -> b
         {"base:exercise_command",       &ids.exercise_command},
         {"base:exercise_state",         &ids.exercise_state},
         {"base:training_progress",      &ids.training_progress},
+        {"base:auth_challenge", &ids.auth_challenge},
+        {"base:auth_join",      &ids.auth_join},
     }
     for e in table {
         pid, ok := op_packet_lookup(r, e.name)

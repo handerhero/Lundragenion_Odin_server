@@ -8,8 +8,8 @@ import ts "../../AspidTS/aspid_tasks"
 import gen "chunk_generation"
 import geo "planet/geoologial"
 import rv "planet/rivers"
-import ck "../chunk"
 import ct "../contracts"
+import cr "../core"
 
 // =============================================================================
 // ORCHESTRATION: Инициализация мира/каскада, экспорт развёртки и карт кубосферы,
@@ -690,9 +690,9 @@ world_find_spawn_from_map_2d :: proc(m: ^geo.Planet_Geo_Map, origin_bx, origin_b
 Spawn_Fit_Proc :: #type proc(ctx: rawptr, pos: Quant_Pos) -> bool
 
 @(private = "file")
-is_air_at :: proc(store: ^ck.Chunk_Store, bx, by, bz, bw: i64, cache: ^Chunk_Cache) -> bool {
+is_air_at :: proc(store: ^ct.Chunk_Store, bx, by, bz, bw: i64, cache: ^Chunk_Cache) -> bool {
     _ = bw
-    coord := ck.Chunk_Coord{
+    coord := ct.Chunk_Coord{
         i32(bx >> CHUNK_SHIFT),
         i32(by >> CHUNK_SHIFT),
         i32(bz >> CHUNK_SHIFT),
@@ -701,15 +701,15 @@ is_air_at :: proc(store: ^ck.Chunk_Store, bx, by, bz, bw: i64, cache: ^Chunk_Cac
     if coord.y < WORLD_MIN_CHUNK_Y do return false
     if coord.y > WORLD_MAX_CHUNK_Y do return true
 
-    hdr: ^ck.Chunk_Header
+    hdr: ^ct.Chunk_Header
     if cache.valid && cache.coord == coord {
         hdr = cache.hdr
     } else {
-        hdr = ck.chunk_find(store, coord)
+        hdr = cr.chunk_find(store, coord)
         cache.coord, cache.hdr, cache.valid = coord, hdr, true
     }
     if hdr == nil do return false
-    return ck.chunk_get_block(
+    return cr.chunk_get_block(
     hdr,
     int(bx & CHUNK_MASK),
     int(by & CHUNK_MASK),
@@ -719,7 +719,7 @@ is_air_at :: proc(store: ^ck.Chunk_Store, bx, by, bz, bw: i64, cache: ^Chunk_Cac
 
 @(private = "file")
 try_spawn_at_xz :: proc(
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 gen: ^WorldGenParams,
 view: ct.Blocks_Read_View,
 bx, bz, bw: i64,
@@ -730,17 +730,17 @@ fit_ctx: rawptr,
     cz := bz >> CHUNK_SHIFT
     cw := bw >> CHUNK_SHIFT
 
-    heights: [ck.CHUNK_EDGE * ck.CHUNK_EDGE]f32
+    heights: [ct.CHUNK_EDGE * ct.CHUNK_EDGE]f32
     cascade_chunk_heights(gen.cascade, cx, cz, &heights)
-    est_h := heights[int(bx & CHUNK_MASK) + int(bz & CHUNK_MASK) * ck.CHUNK_EDGE]
+    est_h := heights[int(bx & CHUNK_MASK) + int(bz & CHUNK_MASK) * ct.CHUNK_EDGE]
     if est_h < 1.0 do return {}, false
 
     est_surface_y := i64(gen.sea_level) + i64(math.round(est_h))
     center_cy := i32(est_surface_y >> CHUNK_SHIFT)
 
     for cy := center_cy + 1; cy >= center_cy - 1; cy -= 1 {
-        coord := ck.Chunk_Coord{i32(cx), cy, i32(cz), i32(cw)}
-        if ck.chunk_find(store, coord) == nil {
+        coord := ct.Chunk_Coord{i32(cx), cy, i32(cz), i32(cw)}
+        if cr.chunk_find(store, coord) == nil {
             chunk_load_or_generate(store, coord, gen, WORLD_SAVE_DIR)
         }
     }
@@ -772,7 +772,7 @@ fit_ctx: rawptr,
 
 @(private = "file")
 try_spawn_in_segment :: proc(
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 gen: ^WorldGenParams,
 view: ct.Blocks_Read_View,
 seg_x, seg_z, bw: i64,
@@ -798,7 +798,7 @@ fit_ctx: rawptr,
 }
 
 world_find_safe_spawn_point :: proc(
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 gen: ^WorldGenParams,
 view: ct.Blocks_Read_View,
 can_fit: Spawn_Fit_Proc = nil,
@@ -833,27 +833,27 @@ fit_ctx: rawptr = nil,
     return Quant_Pos{16 * QUANTS_PER_BLOCK, 80 * QUANTS_PER_BLOCK, 16 * QUANTS_PER_BLOCK, 0}, false
 }
 
-world_pregen_spawn_area :: proc(store: ^ck.Chunk_Store, gen: ^WorldGenParams, spawn_q: Quant_Pos, radius_xz, radius_y: i32) {
+world_pregen_spawn_area :: proc(store: ^ct.Chunk_Store, gen: ^WorldGenParams, spawn_q: Quant_Pos, radius_xz, radius_y: i32) {
     scx := i32((spawn_q[0] >> QUANT_SHIFT) >> CHUNK_SHIFT)
     scy := i32((spawn_q[1] >> QUANT_SHIFT) >> CHUNK_SHIFT)
     scz := i32((spawn_q[2] >> QUANT_SHIFT) >> CHUNK_SHIFT)
     for cx in scx - radius_xz ..= scx + radius_xz {
         for cz in scz - radius_xz ..= scz + radius_xz {
             for cy in scy - radius_y ..= scy + radius_y {
-                chunk_load_or_generate(store, ck.Chunk_Coord{cx, cy, cz, 0}, gen, WORLD_SAVE_DIR)
+                chunk_load_or_generate(store, ct.Chunk_Coord{cx, cy, cz, 0}, gen, WORLD_SAVE_DIR)
             }
         }
     }
 }
 
-world_ensure_column_loaded :: proc(store: ^ck.Chunk_Store, gen: ^WorldGenParams, pos_q: Quant_Pos, y_radius: i32) {
+world_ensure_column_loaded :: proc(store: ^ct.Chunk_Store, gen: ^WorldGenParams, pos_q: Quant_Pos, y_radius: i32) {
     pcx := i32((pos_q[0] >> QUANT_SHIFT) >> CHUNK_SHIFT)
     pcy := i32((pos_q[1] >> QUANT_SHIFT) >> CHUNK_SHIFT)
     pcz := i32((pos_q[2] >> QUANT_SHIFT) >> CHUNK_SHIFT)
     pcw := i32((pos_q[3] >> QUANT_SHIFT) >> CHUNK_SHIFT)
     for cy in pcy - y_radius ..= pcy + y_radius {
-        coord := ck.Chunk_Coord{pcx, cy, pcz, pcw}
-        if ck.chunk_find(store, coord) == nil {
+        coord := ct.Chunk_Coord{pcx, cy, pcz, pcw}
+        if cr.chunk_find(store, coord) == nil {
             chunk_load_or_generate(store, coord, gen, WORLD_SAVE_DIR)
         }
     }

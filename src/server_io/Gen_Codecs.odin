@@ -4,8 +4,12 @@ package server_io
 import "core:slice"
 import "core:strings"
 
+PROTOCOL_HASH :: [32]u8{0x48, 0x9c, 0x4f, 0xbd, 0x2a, 0xc1, 0xf2, 0xe6, 0xef, 0x31, 0x5b, 0x4d, 0xa0, 0x40, 0x29, 0xaa, 0x2e, 0x0a, 0xa9, 0x3a, 0x32, 0x13, 0x66, 0x45, 0x94, 0xc4, 0x70, 0x4f, 0x45, 0xb0, 0x31, 0x93}
+PROTOCOL_HASH_HEX :: "489c4fbd2ac1f2e6ef315b4da04029aa2e0aa93a3213664594c4704f45b03193"
+#assert(len(CORE_PACKET_DEFS) == 45)
+
 register_core_packets :: proc(r: ^Net_Registry) -> bool {
-    if _, ok := packet_register(r, "base:join", .Client_To_Server, "base:reliable", 1); !ok do return false
+    if _, ok := packet_register(r, "base:auth_hello", .Client_To_Server, "base:reliable", 1); !ok do return false
     if _, ok := packet_register(r, "base:spawn", .Server_To_Client, "base:reliable", 2); !ok do return false
     if _, ok := packet_register(r, "base:move", .Both, "base:unreliable", 3); !ok do return false
     if _, ok := packet_register(r, "base:chat", .Both, "base:reliable", 4); !ok do return false
@@ -48,44 +52,18 @@ register_core_packets :: proc(r: ^Net_Registry) -> bool {
     if _, ok := packet_register(r, "base:exercise_command", .Client_To_Server, "base:reliable", 41); !ok do return false
     if _, ok := packet_register(r, "base:exercise_state", .Server_To_Client, "base:reliable", 42); !ok do return false
     if _, ok := packet_register(r, "base:training_progress", .Server_To_Client, "base:unreliable", 43); !ok do return false
+    if _, ok := packet_register(r, "base:auth_challenge", .Server_To_Client, "base:reliable", 44); !ok do return false
+    if _, ok := packet_register(r, "base:auth_join", .Client_To_Server, "base:reliable", 45); !ok do return false
     return true
 }
 
-encode_Packet_Join :: proc(buf: ^[dynamic]byte, pkt: Packet_Join, ctx: ^Codec_Context = nil) -> bool {
-    mem_append_struct(buf, pkt.protocol_version)
-    if !mem_append_string(buf, pkt.nickname) do return false
-    if !mem_append_string(buf, pkt.hash_key) do return false
+encode_Packet_Auth_Hello :: proc(buf: ^[dynamic]byte, pkt: Packet_Auth_Hello, ctx: ^Codec_Context = nil) -> bool {
+    mem_append_struct(buf, pkt)
     return true
 }
 
-decode_Packet_Join :: proc(data: []byte, ctx: ^Codec_Context = nil) -> (Packet_Join, bool) {
-    off := 0
-    v_protocol_version, ok_protocol_version := op_read_struct(data[off:], u32)
-    if !ok_protocol_version {
-        return {}, false
-    }
-    off += size_of(u32)
-    v_nickname, ok_nickname := mem_read_string_alloc(data[off:])
-    if !ok_nickname {
-        return {}, false
-    }
-    off += size_of(u16) + len(v_nickname)
-    v_hash_key, ok_hash_key := mem_read_string_alloc(data[off:])
-    if !ok_hash_key {
-        delete(v_nickname)
-        return {}, false
-    }
-    off += size_of(u16) + len(v_hash_key)
-    return Packet_Join{
-        protocol_version = v_protocol_version,
-        nickname = v_nickname,
-        hash_key = v_hash_key,
-    }, true
-}
-
-destroy_Packet_Join :: proc(pkt: ^Packet_Join) {
-    delete(pkt.nickname)
-    delete(pkt.hash_key)
+decode_Packet_Auth_Hello :: proc(data: []byte, ctx: ^Codec_Context = nil) -> (Packet_Auth_Hello, bool) {
+    return op_read_struct(data, Packet_Auth_Hello)
 }
 
 encode_Packet_Spawn :: proc(buf: ^[dynamic]byte, pkt: Packet_Spawn, ctx: ^Codec_Context = nil) -> bool {
@@ -218,12 +196,47 @@ decode_Packet_Stats_Sync :: proc(data: []byte, ctx: ^Codec_Context = nil) -> (Pa
 }
 
 encode_Packet_Inventory_Sync :: proc(buf: ^[dynamic]byte, pkt: Packet_Inventory_Sync, ctx: ^Codec_Context = nil) -> bool {
-    mem_append_struct(buf, pkt)
+    mem_append_struct(buf, pkt.selected_ext)
+    mem_append_struct(buf, pkt.selected_local)
+    mem_append_slice_dyn(buf, pkt.extensions)
+    mem_append_slice_dyn(buf, pkt.slots)
     return true
 }
 
 decode_Packet_Inventory_Sync :: proc(data: []byte, ctx: ^Codec_Context = nil) -> (Packet_Inventory_Sync, bool) {
-    return op_read_struct(data, Packet_Inventory_Sync)
+    off := 0
+    v_selected_ext, ok_selected_ext := op_read_struct(data[off:], u32)
+    if !ok_selected_ext {
+        return {}, false
+    }
+    off += size_of(u32)
+    v_selected_local, ok_selected_local := op_read_struct(data[off:], u16)
+    if !ok_selected_local {
+        return {}, false
+    }
+    off += size_of(u16)
+    v_extensions, step_extensions, ok_extensions := mem_read_slice_dyn_alloc(data[off:], Wire_Inventory_Ext)
+    if !ok_extensions {
+        return {}, false
+    }
+    off += step_extensions
+    v_slots, step_slots, ok_slots := mem_read_slice_dyn_alloc(data[off:], Item_Slot)
+    if !ok_slots {
+        delete(v_extensions)
+        return {}, false
+    }
+    off += step_slots
+    return Packet_Inventory_Sync{
+        selected_ext = v_selected_ext,
+        selected_local = v_selected_local,
+        extensions = v_extensions,
+        slots = v_slots,
+    }, true
+}
+
+destroy_Packet_Inventory_Sync :: proc(pkt: ^Packet_Inventory_Sync) {
+    delete(pkt.extensions)
+    delete(pkt.slots)
 }
 
 encode_Packet_Inventory_Slot_Update :: proc(buf: ^[dynamic]byte, pkt: Packet_Inventory_Slot_Update, ctx: ^Codec_Context = nil) -> bool {
@@ -711,3 +724,31 @@ decode_Packet_Training_Progress :: proc(data: []byte, ctx: ^Codec_Context = nil)
     return op_read_struct(data, Packet_Training_Progress)
 }
 
+encode_Packet_Auth_Challenge :: proc(buf: ^[dynamic]byte, pkt: Packet_Auth_Challenge, ctx: ^Codec_Context = nil) -> bool {
+    mem_append_struct(buf, pkt)
+    return true
+}
+
+decode_Packet_Auth_Challenge :: proc(data: []byte, ctx: ^Codec_Context = nil) -> (Packet_Auth_Challenge, bool) {
+    return op_read_struct(data, Packet_Auth_Challenge)
+}
+
+encode_Packet_Auth_Join :: proc(buf: ^[dynamic]byte, pkt: Packet_Auth_Join, ctx: ^Codec_Context = nil) -> bool {
+    mem_append_struct(buf, pkt)
+    return true
+}
+
+decode_Packet_Auth_Join :: proc(data: []byte, ctx: ^Codec_Context = nil) -> (Packet_Auth_Join, bool) {
+    return op_read_struct(data, Packet_Auth_Join)
+}
+
+
+
+protocol_compatible :: proc "contextless" (remote_version: u32, remote_hash: [32]u8) -> bool {
+    if remote_version != PROTOCOL_VERSION do return false
+    expected := PROTOCOL_HASH
+    for i in 0 ..< 32 {
+        if remote_hash[i] != expected[i] do return false
+    }
+    return true
+}

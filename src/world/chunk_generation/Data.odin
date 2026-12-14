@@ -1,11 +1,10 @@
 package chunk_generation
 
 import "core:math"
-import ck "../../chunk"
 import ct "../../contracts"
 import geo "../planet/geoologial"
 
-HALF_CHUNKS :: (geo.CUBE_FACE_EDGE / ck.CHUNK_EDGE) / 2
+HALF_CHUNKS :: (geo.CUBE_FACE_EDGE / ct.CHUNK_EDGE) / 2
 
 // Эквивалентный радиус сферы в блоках (1.0 блок на шаг сетки в центре грани кубосферы)
 PLANET_SPHERE_RADIUS :: f64(geo.CUBE_FACE_EDGE) * 2.0 / math.PI
@@ -40,7 +39,7 @@ CASCADE_CACHE_SETS      :: 128
 
 #assert(geo.WORLD_SEGMENT_EDGE == 1 << 12)
 #assert(12 % CASCADE_STEPS == 0)
-#assert(ck.CHUNK_EDGE == CASCADE_TILE)
+#assert(ct.CHUNK_EDGE == CASCADE_TILE)
 #assert(CASCADE_RATIO <= CASCADE_TILE)
 
 CASCADE_BASE_AMPLITUDE :: 240.0
@@ -63,7 +62,7 @@ SNOW_LINE           :: f32(1100.0)
 SLOPE_SCREE_START   :: f32(1.10)
 SLOPE_CLIFF_START   :: f32(1.55)
 
-CAVE_GRID_EDGE      :: (ck.CHUNK_EDGE / ck.TILE_EDGE) + 1
+CAVE_GRID_EDGE      :: (ct.CHUNK_EDGE / ct.TILE_EDGE) + 1
 CAVE_FREQUENCY      :: f32(0.025)
 CAVE_BASE_THRESHOLD :: f32(0.58)
 
@@ -73,25 +72,25 @@ OVERHANG_MAX_AMP    :: f32(16.0)
 POND_CELL_SIZE      :: i64(128)
 POND_CHANCE         :: f32(0.28)
 
-BLOCK_AIR   : ck.Block : 0
-BLOCK_STONE : ck.Block : 1
-BLOCK_DIRT  : ck.Block : 2
-BLOCK_GRASS : ck.Block : 3
+BLOCK_AIR   : ct.Block : 0
+BLOCK_STONE : ct.Block : 1
+BLOCK_DIRT  : ct.Block : 2
+BLOCK_GRASS : ct.Block : 3
 
 Gen_Block_Palette :: struct {
-    air, stone, dirt, grass, sand, snow, water: ck.Block,
-    ice, log, leaves, tall_grass:               ck.Block,
-    granite, limestone, sandstone, shale, basalt, gravel: ck.Block,
-    iron_ore, coal_ore, copper_ore, gold_ore, sulfur_ore: ck.Block,
+    air, stone, dirt, grass, sand, snow, water: ct.Block,
+    ice, log, leaves, tall_grass:               ct.Block,
+    granite, limestone, sandstone, shale, basalt, gravel: ct.Block,
+    iron_ore, coal_ore, copper_ore, gold_ore, sulfur_ore: ct.Block,
 }
 
 Rock_Strata_Palette :: struct {
-    granite:   ck.Block,
-    limestone: ck.Block,
-    sandstone: ck.Block,
-    shale:     ck.Block,
-    basalt:    ck.Block,
-    gravel:    ck.Block,
+    granite:   ct.Block,
+    limestone: ct.Block,
+    sandstone: ct.Block,
+    shale:     ct.Block,
+    basalt:    ct.Block,
+    gravel:    ct.Block,
 }
 
 Resource_Kind :: enum u8 {
@@ -113,7 +112,7 @@ Resource_Report :: struct {
 
 Active_Ore_Entry :: struct {
     kind:  geo.Mineral_Kind,
-    block: ck.Block,
+    block: ct.Block,
 }
 
 Ore_Block_Binding :: struct {
@@ -173,25 +172,24 @@ Plant_Rule :: struct {
 Plant_Block :: struct {
     kind:       Plant_Kind,
     height:     i32,
-    leaf_block: ck.Block,
+    leaf_block: ct.Block,
 }
 
 Chunk_Column_Scratch :: struct {
-    surf:        [ck.CHUNK_EDGE * ck.CHUNK_EDGE]i64,
-    water_y:     [ck.CHUNK_EDGE * ck.CHUNK_EDGE]i64,
-    slope:       [ck.CHUNK_EDGE * ck.CHUNK_EDGE]f32,
-    overhang:    [ck.CHUNK_EDGE * ck.CHUNK_EDGE]f32,
-    temp_c:      [ck.CHUNK_EDGE * ck.CHUNK_EDGE]f32,
-    top:         [ck.CHUNK_EDGE * ck.CHUNK_EDGE]ck.Block,
-    filler:      [ck.CHUNK_EDGE * ck.CHUNK_EDGE]ck.Block,
-    karst:       [ck.CHUNK_EDGE * ck.CHUNK_EDGE]f32,
-    geo_cols:    [ck.CHUNK_EDGE * ck.CHUNK_EDGE]geo.Geo_Sample,
+    surf:        [ct.CHUNK_EDGE * ct.CHUNK_EDGE]i64,
+    water_y:     [ct.CHUNK_EDGE * ct.CHUNK_EDGE]i64,
+    slope:       [ct.CHUNK_EDGE * ct.CHUNK_EDGE]f32,
+    overhang:    [ct.CHUNK_EDGE * ct.CHUNK_EDGE]f32,
+    temp_c:      [ct.CHUNK_EDGE * ct.CHUNK_EDGE]f32,
+    top:         [ct.CHUNK_EDGE * ct.CHUNK_EDGE]ct.Block,
+    filler:      [ct.CHUNK_EDGE * ct.CHUNK_EDGE]ct.Block,
+    karst:       [ct.CHUNK_EDGE * ct.CHUNK_EDGE]f32,
+    geo_cols:    [ct.CHUNK_EDGE * ct.CHUNK_EDGE]geo.Geo_Sample,
     max_karst:   f32,
     max_tect:    f32,
     max_overh:   f32,
     max_water_y: i64,
 }
-
 
 World_Gen_Params :: struct {
     seed:        i32,
@@ -202,92 +200,4 @@ World_Gen_Params :: struct {
     cascade:     ^Height_Cascade,
     sea_level:   i32,
     blocks:      Gen_Block_Palette,
-}
-
-cascade_unpack_cw :: #force_inline proc "contextless" (cw: i32) -> (face: geo.Cube_Face, w_sheet: i32) {
-    raw_f := geo.octa_floor_div(i64(cw), geo.W_FACE_STRIDE_CHUNKS)
-    w_sheet = cw - i32(raw_f) * geo.W_FACE_STRIDE_CHUNKS
-    f_idx := ((raw_f % geo.CUBE_FACE_COUNT) + geo.CUBE_FACE_COUNT) % geo.CUBE_FACE_COUNT
-    face = geo.Cube_Face(f_idx)
-    return
-}
-
-cascade_spacing :: #force_inline proc "contextless" (level: int) -> i64 {
-    return geo.WORLD_SEGMENT_EDGE >> uint(CASCADE_SHIFT * level)
-}
-
-cascade_half_cells :: #force_inline proc "contextless" (level: int) -> i64 {
-    return geo.CUBE_FACE_HALF / cascade_spacing(level)
-}
-
-cascade_amplitude :: proc(level: int) -> f64 {
-    return CASCADE_BASE_AMPLITUDE * math.pow(f64(CASCADE_RATIO), -CASCADE_HURST * f64(level - 1))
-}
-
-smooth_terrace_f32 :: #force_inline proc "contextless" (h, step: f32) -> f32 {
-    scaled := h / step
-    base   := math.floor(scaled)
-    frac   := scaled - base
-    shelf  := geo.smoothstep_f32(0.68, 0.98, frac)
-    return (base + shelf) * step
-}
-
-landform_shape_detail :: #force_inline proc "contextless" (n, lf, rp, tp: f32) -> (detail_out, amp_scale: f32) {
-    orogeny   := geo.smoothstep_f32(0.22, 0.60, max(rp, tp))
-    w_crag    := geo.smoothstep_f32(0.15, 0.45, lf) * orogeny
-    w_terrace := clamp(geo.smoothstep_f32(-0.20, 0.25, lf) - w_crag, 0.0, 1.0) * orogeny
-    w_plain   := clamp(1.0 - w_crag - w_terrace, 0.0, 1.0)
-
-    ridged := 1.0 - 2.0 * abs(n)
-    detail_out = n * (1.0 - w_crag * 0.75) + ridged * (w_crag * 0.75)
-    amp_scale  = w_plain * 0.65 + w_terrace * 0.92 + w_crag * 1.28
-    return
-}
-
-pond_hash64 :: #force_inline proc "contextless" (seed: i32, face: geo.Cube_Face, cx, cz: i64) -> u64 {
-    z := u64(seed) * 0x9E3779B97F4A7C15
-    z ~= u64(face) * 0x517CC1B727220A95
-    z ~= u64(cx)   * 0x94D049BB133111EB
-    z ~= u64(cz)   * 0xD6E8FEB86659FD93
-    z = (z ~ (z >> 30)) * 0xBF58476D1CE4E5B9
-    z = (z ~ (z >> 27)) * 0x94D049BB133111EB
-    return z ~ (z >> 31)
-}
-
-pond_rand_f32 :: #force_inline proc "contextless" (h: ^u64) -> f32 {
-    h^ = (h^ ~ (h^ >> 30)) * 0xBF58476D1CE4E5B9
-    return f32(h^ & 0xFFFFFF) / f32(0x1000000)
-}
-
-trilerp_grid :: #force_inline proc "contextless" (v000, v100, v010, v110, v001, v101, v011, v111, fx, fy, fz: f32) -> f32 {
-    a00 := v000 + (v100 - v000) * fx
-    a10 := v010 + (v110 - v010) * fx
-    a01 := v001 + (v101 - v001) * fx
-    a11 := v011 + (v111 - v011) * fx
-    b0  := a00 + (a10 - a00) * fy
-    b1  := a01 + (a11 - a01) * fy
-    return b0 + (b1 - b0) * fz
-}
-
-rock_kind_to_block :: #force_inline proc "contextless" (pal: ^Rock_Strata_Palette, rk: geo.Rock_Kind) -> ck.Block {
-    switch rk {
-    case .Granite:   return pal.granite
-    case .Shale:     return pal.shale
-    case .Limestone: return pal.limestone
-    case .Sandstone: return pal.sandstone
-    case .Basalt:    return pal.basalt
-    case .Gravel:    return pal.gravel
-    }
-    return pal.granite
-}
-
-resource_to_geo :: #force_inline proc "contextless" (k: Resource_Kind) -> geo.Mineral_Kind {
-    switch k {
-    case .Iron:   return .Iron_BIF
-    case .Coal:   return .Coal_Bituminous
-    case .Copper: return .Copper_Porph
-    case .Gold:   return .Gold_Vein
-    case .Sulfur: return .Sulfur_Volcanic
-    }
-    return .Iron_BIF
 }

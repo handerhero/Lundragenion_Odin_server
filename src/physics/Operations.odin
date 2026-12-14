@@ -1,21 +1,13 @@
 package physics
 
 import "core:math"
-import ck "../chunk"
 import ct "../contracts"
-import "../ecs"
+import cr "../core"
 
 Chunk_Cache :: struct {
     valid: bool,
     coord: ct.Chunk_Coord,
-    hdr:   ^ck.Chunk_Header,
-}
-
-@(private = "file")
-tag_has :: #force_inline proc "contextless" (m: ct.Tag_Mask, tag: ct.Tag_Id) -> bool {
-    idx := u32(tag)
-    if idx >= ct.MAX_TAGS do return false
-    return (m[idx >> 6] & (u64(1) << (idx & 63))) != 0
+    hdr:   ^ct.Chunk_Header,
 }
 
 @(private = "file")
@@ -41,7 +33,7 @@ vel_axis :: #force_inline proc "contextless" (v: ^ct.Velocity_component, axis: i
 }
 
 solid_at_view :: proc "contextless" (
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 view: ct.Blocks_Read_View,
 bx, by, bz, bw: i64,
 cache: ^Chunk_Cache = nil,
@@ -54,28 +46,28 @@ cache: ^Chunk_Cache = nil,
     if cy < ct.WORLD_MIN_CHUNK_Y do return true
     if cy > ct.WORLD_MAX_CHUNK_Y do return false
 
-    coord := ck.Chunk_Coord{cx, cy, cz, 0}
+    coord := ct.Chunk_Coord{cx, cy, cz, 0}
 
-    hdr: ^ck.Chunk_Header
+    hdr: ^ct.Chunk_Header
     if cache != nil {
         if cache.valid && cache.coord == coord {
             hdr = cache.hdr
         } else {
-            hdr = ck.chunk_find(store, coord)
+            hdr = cr.chunk_find(store, coord)
             cache.coord = coord
             cache.hdr   = hdr
             cache.valid = true
         }
     } else {
-        hdr = ck.chunk_find(store, coord)
+        hdr = cr.chunk_find(store, coord)
     }
 
     if hdr == nil do return true
 
-    blk := ck.chunk_get_block(hdr, int(bx & ct.CHUNK_MASK), int(by & ct.CHUNK_MASK), int(bz & ct.CHUNK_MASK))
+    blk := cr.chunk_get_block(hdr, int(bx & ct.CHUNK_MASK), int(by & ct.CHUNK_MASK), int(bz & ct.CHUNK_MASK))
     if blk == 0 do return false
     if int(blk) < len(view.hot) {
-        return tag_has(view.hot[blk].tags, view.core_tags.solid)
+        return cr.tag_has(view.hot[blk].tags, view.core_tags.solid)
     }
     return true
 }
@@ -83,7 +75,7 @@ cache: ^Chunk_Cache = nil,
 quants_overlaps_solid :: proc "contextless" (
 pos: ct.Quant_Pos,
 size: [4]i64,
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 view: ct.Blocks_Read_View,
 cache: ^Chunk_Cache = nil,
 skin: i64 = SKIN,
@@ -133,7 +125,7 @@ skin: i64 = SKIN,
 components_overlaps_solid :: #force_inline proc "contextless" (
 pos: ct.Position_component,
 size: ct.AABB_component,
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 view: ct.Blocks_Read_View,
 cache: ^Chunk_Cache = nil,
 ) -> bool {
@@ -141,13 +133,13 @@ cache: ^Chunk_Cache = nil,
 }
 
 entity_overlaps_solid :: proc "contextless" (
-w: ^ecs.World,
+w: ^ct.Ecs_World,
 e: ct.Entity,
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 view: ct.Blocks_Read_View,
 cache: ^Chunk_Cache = nil,
 ) -> (overlaps: bool, ok: bool) {
-    idx, found := ecs.entity_index(w, e)
+    idx, found := cr.entity_index(w, e)
     if !found do return false, false
     return components_overlaps_solid(w.positions[idx], w.aabbs[idx], store, view, cache), true
 }
@@ -157,7 +149,7 @@ pos: ^ct.Position_component,
 vel: ^ct.Velocity_component,
 size: ct.AABB_component,
 flags: ^ct.Phys_Flags_component,
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 view: ct.Blocks_Read_View,
 dt: f64,
 cache: ^Chunk_Cache = nil,
@@ -186,7 +178,7 @@ cache: ^Chunk_Cache = nil,
     size: ct.AABB_component,
     axis: int,
     delta_q: i64,
-    store: ^ck.Chunk_Store,
+    store: ^ct.Chunk_Store,
     view: ct.Blocks_Read_View,
     cache: ^Chunk_Cache,
     ) -> bool {
@@ -255,14 +247,14 @@ cache: ^Chunk_Cache = nil,
 }
 
 step_entity :: proc "contextless" (
-w: ^ecs.World,
+w: ^ct.Ecs_World,
 e: ct.Entity,
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 view: ct.Blocks_Read_View,
 dt: f64,
 cache: ^Chunk_Cache = nil,
 ) -> bool {
-    idx, ok := ecs.entity_index(w, e)
+    idx, ok := cr.entity_index(w, e)
     if !ok do return false
     step_components(
     &w.positions[idx],
@@ -278,8 +270,8 @@ cache: ^Chunk_Cache = nil,
 }
 
 system_step :: proc "contextless" (
-w: ^ecs.World,
-store: ^ck.Chunk_Store,
+w: ^ct.Ecs_World,
+store: ^ct.Chunk_Store,
 view: ct.Blocks_Read_View,
 dt: f64,
 ) {
@@ -302,7 +294,7 @@ dt: f64,
 is_components_grounded :: proc "contextless" (
 pos: ct.Position_component,
 size: ct.AABB_component,
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 view: ct.Blocks_Read_View,
 cache: ^Chunk_Cache = nil,
 ) -> bool {
@@ -312,23 +304,23 @@ cache: ^Chunk_Cache = nil,
 }
 
 is_entity_grounded :: proc "contextless" (
-w: ^ecs.World,
+w: ^ct.Ecs_World,
 e: ct.Entity,
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 view: ct.Blocks_Read_View,
 cache: ^Chunk_Cache = nil,
 ) -> (grounded: bool, ok: bool) {
-    idx, found := ecs.entity_index(w, e)
+    idx, found := cr.entity_index(w, e)
     if !found do return false, false
     return is_components_grounded(w.positions[idx], w.aabbs[idx], store, view, cache), true
 }
 
-get_entity_position :: proc "contextless" (w: ^ecs.World, e: ct.Entity) -> (ct.Quant_Pos, bool) {
-    return ecs.get_entity_position(w, e)
+get_entity_position :: proc "contextless" (w: ^ct.Ecs_World, e: ct.Entity) -> (ct.Quant_Pos, bool) {
+    return cr.get_entity_position(w, e)
 }
 
-set_entity_position :: proc "contextless" (w: ^ecs.World, e: ct.Entity, q: ct.Quant_Pos) -> bool {
-    return ecs.set_entity_position(w, e, q)
+set_entity_position :: proc "contextless" (w: ^ct.Ecs_World, e: ct.Entity, q: ct.Quant_Pos) -> bool {
+    return cr.set_entity_position(w, e, q)
 }
 
 aabb_to_4d :: #force_inline proc "contextless" (s: ct.AABB_component) -> [4]i64 {

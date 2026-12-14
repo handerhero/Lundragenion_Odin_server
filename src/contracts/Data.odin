@@ -1,5 +1,7 @@
 package contracts
 
+import "core:mem"
+
 // --- Блоки, теги и схема ---
 Block        :: u16
 Tag_Id       :: distinct u8
@@ -47,24 +49,6 @@ Chunk_Coord :: [4]i32
 
 // --- Инвентарь и статы ---
 // --- Расширенная схема слотов, экипировки, крафта и статистики ---
-INVENTORY_HOTBAR_SLOTS           :: 9
-INVENTORY_MAIN_SLOTS             :: 27
-INVENTORY_BODY_SLOTS             :: len(Body_Slot)
-INVENTORY_BASE_ARTIFACT_SLOTS    :: 2
-INVENTORY_MAX_ARTIFACT_SLOTS     :: 6  // Легко увеличить в будущем
-INVENTORY_MAX_BACKPACK_SLOTS     :: 2  // Слоты под сами рюкзаки
-INVENTORY_MAX_BACKPACK_STORAGE   :: 27 // Ячейки внутри надетых рюкзаков
-INVENTORY_CRAFT_INPUT_SLOTS      :: 4  // Тигель / стол сборки (до 4 компонентов)
-
-SLOT_HOTBAR_START      :: 0
-SLOT_MAIN_START        :: SLOT_HOTBAR_START + INVENTORY_HOTBAR_SLOTS
-SLOT_BODY_START        :: SLOT_MAIN_START + INVENTORY_MAIN_SLOTS
-SLOT_ARTIFACT_START    :: SLOT_BODY_START + INVENTORY_BODY_SLOTS
-SLOT_BACKPACK_EQ_START :: SLOT_ARTIFACT_START + INVENTORY_MAX_ARTIFACT_SLOTS
-SLOT_BACKPACK_ST_START :: SLOT_BACKPACK_EQ_START + INVENTORY_MAX_BACKPACK_SLOTS
-SLOT_CRAFT_IN_START    :: SLOT_BACKPACK_ST_START + INVENTORY_MAX_BACKPACK_STORAGE
-INVENTORY_TOTAL_SLOTS  :: SLOT_CRAFT_IN_START + INVENTORY_CRAFT_INPUT_SLOTS
-
 Body_Slot :: enum u8 {
     Head      = 0,
     Torso     = 1,
@@ -83,13 +67,15 @@ Slot_Region :: enum u8 {
     Backpack_Equip   = 4,
     Backpack_Storage = 5,
     Craft_Input      = 6,
+    Container        = 7,
+    Custom           = 8,
 }
 
 Item_Slot_Tag :: enum u8 {
-    Common_Item = 0, // Можно класть в обычные карманы/рюкзак
-    Material,        // Подходит для тигля/крафта
-    Tool,            // Инструмент для копания/рубки
-    Block_Item,      // Блок для строительства
+    Common_Item = 0,
+    Material,
+    Tool,
+    Block_Item,
     Head,
     Torso,
     Hands,
@@ -103,17 +89,130 @@ Item_Slot_Tag :: enum u8 {
 
 Slot_Accept_Mask :: bit_set[Item_Slot_Tag; u32]
 
+Ext_Id :: distinct u32
+INVALID_EXT_ID :: Ext_Id(0)
+
+Slot_Ref :: struct {
+    ext:   Ext_Id,
+    index: u16,
+}
+
+Ext_Kind :: enum u8 {
+    Hotbar           = 0,
+    Main             = 1,
+    Body             = 2,
+    Artifact         = 3,
+    Backpack_Equip   = 4,
+    Backpack_Storage = 5,
+    Craft_Input      = 6,
+    Container        = 7,
+    Custom           = 8,
+}
+
+Ext_Flag :: enum u8 {
+    Unlocked          = 0,
+    Visible           = 1,
+    Auto_Insert       = 2,
+    Count_For_Craft   = 3,
+    Equip_Stats       = 4,
+    Provides_Capacity = 5,
+    Craft_Source      = 6,
+    Mark_Craft_Dirty  = 7,
+    Read_Only         = 8,
+    Drop_Locked       = 9,
+    No_Stack          = 10,
+    Per_Slot_Masks    = 11,
+}
+Ext_Flags :: bit_set[Ext_Flag; u32]
+
 Slot_Meta :: struct {
     region:      Slot_Region,
+    ext_id:      Ext_Id,
     local_index: u16,
     accept_mask: Slot_Accept_Mask,
 }
 
-Inventory :: struct {
-    selected_slot: u8,
-    craft_dirty:   bool, // Флаг для Spine: состав в Craft_Input изменился, пора обновить предпросмотр
-    slots:         [INVENTORY_TOTAL_SLOTS]Item_Slot,
+Inventory_Extension :: struct {
+    id:                 Ext_Id,
+    kind:               Ext_Kind,
+    flags:              Ext_Flags,
+    priority:           i16,
+    slot_offset:        u32,
+    slot_count:         u16,
+    slot_cap:           u16,
+    accept_mask:        Slot_Accept_Mask,
+    max_stack_override: u16,
+    owner_ext:          Ext_Id,
+    owner_slot:         u16,
+
+    name_offset:        u32,
+    name_len:           u16,
+    masks_offset:       u32,
+    data_offset:        u32,
+    data_len:           u32,
+
+    aux:                [4]u64,
 }
+
+// Холодное состояние владельца (п. 0.2.1: тип в Contracts, жизненный цикл в ветке inventory)
+Inventory :: struct {
+    allocator:      mem.Allocator,
+    selected_ext:   Ext_Id,
+    selected_local: u16,
+    craft_dirty:    bool,
+    next_ext_id:    u32,
+    version:        u32,
+    slots:          [dynamic]Item_Slot,
+    extensions:     [dynamic]Inventory_Extension,
+    blob:           [dynamic]u8,
+}
+
+// O-хук предиката слота (п. 6.4, 6.5): чистая проверка без указателей на состояние веток
+Slot_Predicate_Proc :: #type proc "contextless" (
+ext_kind:    Ext_Kind,
+ext_id:      Ext_Id,
+local_index: u16,
+item:        Item_Slot,
+ext_data:    []u8,
+ext_aux:     [4]u64,
+view:        Item_Read_View,
+) -> bool
+
+// --- Горячие потоковые ячейки для межветочного обмена в фазе Run (<= 64 Б, POD) ---
+
+Inventory_Action_Cell :: struct #packed {
+    entity:   Entity,
+    action:   Inventory_Action,
+    _pad:     u8,
+    src_slot: u16,
+    dst_slot: u16,
+    count:    u16,
+} // 12 B
+
+Inventory_Pickup_Cell :: struct #packed {
+    entity:     Entity,
+    item_id:    u16,
+    count:      u16,
+    durability: u16,
+    meta:       u16,
+} // 12 B
+
+Inventory_Pickup_Result_Cell :: struct #packed {
+    entity:    Entity,
+    item_id:   u16,
+    remaining: u16,
+} // 8 B
+
+Active_Hand_Summary_Cell :: struct #packed {
+    entity:      Entity,
+    dig_power:   f32,
+    item_id:     u16,
+    count:       u16,
+    meta:        u16,
+    place_block: Block,
+    dig_tier:    u8,
+    has_item:    u8,
+} // 18 B
 
 // Описание базового предмета и его совместимости со слотами/крафтом/миром
 Item_Def :: struct {
@@ -556,4 +655,72 @@ Soma_component :: struct {
     vital_sum, manip_sum, loco_sum, perc_sum, cost: f32,
     hands:                                          u8,
     soul_id:                                        Soul_Id, // INVALID_SOUL, если тело пустое/труп
+}
+
+
+// ============================================================================
+// Общее состояние мира (единственное определение; ветки читают через Core)
+// Причина: chunk/ecs были владельцами типов, и physics/interacts/chunk_generation
+// импортировали их ветку целиком ради 5 типов и 4 чтений (нарушение 0.2).
+// ============================================================================
+TILE_EDGE         :: 4
+TILES_PER_EDGE    :: CHUNK_EDGE / TILE_EDGE
+TILES_PER_CHUNK   :: TILES_PER_EDGE * TILES_PER_EDGE * TILES_PER_EDGE // 512
+BLOCKS_PER_TILE   :: TILE_EDGE * TILE_EDGE * TILE_EDGE                // 64
+TILE_BYTES        :: BLOCKS_PER_TILE * size_of(Block)                 // 128 байт (2 cache line)
+CHUNK_BYTES       :: TILES_PER_CHUNK * TILE_BYTES                     // 64 KiB
+
+// бит 0 — чанк изменён (сервер по нему решает, писать ли регион)
+CHUNK_FLAG_DIRTY :: 1 << 0
+
+Tile :: struct #align(128) {
+    blocks: [BLOCKS_PER_TILE]Block,
+}
+#assert(size_of(Tile) == TILE_BYTES)
+
+Chunk_Tiles :: [TILES_PER_CHUNK]Tile
+#assert(size_of(Chunk_Tiles) == CHUNK_BYTES)
+
+Chunk_Header :: struct {
+    coord:   Chunk_Coord,
+    tiles:   ^Chunk_Tiles,
+    flags:   u32,
+    version: u32,
+}
+
+Chunk_Store :: struct {
+    allocator:     mem.Allocator,
+    lookup:        map[Chunk_Coord]^Chunk_Header,
+    free_headers:  [dynamic]^Chunk_Header,
+    free_tiles:    [dynamic]^Chunk_Tiles,
+    limit_bytes:   int, // 0 = без ограничения
+
+    bytes_used:    int,
+    created_total: u64,
+    removed_total: u64,
+    failed_total:  u64,
+    last_fail_log: u64,
+}
+
+// Непространственный пул Душ (без Position и AABB)
+Soul_Pool :: struct {
+    dense:        [dynamic]Soul_Record,
+    sparse:       map[Soul_Id]u32,
+    next_soul_id: u32,
+}
+
+Ecs_World :: struct {
+    dense:          [dynamic]Entity,
+    sparse:         map[Entity]u32,
+    positions:      [dynamic]Position_component,
+    velocities:     [dynamic]Velocity_component,
+    aabbs:          [dynamic]AABB_component,
+    phys_flags:     [dynamic]Phys_Flags_component,
+    kind_masks:     [dynamic]Kind_Mask_component, // Хранит Entity_Kind_Mask
+    stats:          [dynamic]Stats_component,
+    materias:       [dynamic]Materia_component,
+    somas:          [dynamic]Soma_component,
+    morphologies:   [dynamic]Morphology_component,
+    souls:          Soul_Pool,
+    next_entity_id: u32,
 }

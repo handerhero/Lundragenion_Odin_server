@@ -1,10 +1,11 @@
 package chunk_generation
 
 import "core:math"
-import ck "../../chunk"
 import geo "../planet/geoologial"
 import rv "../planet/rivers"
 import ns_gen "../../noise"
+import cr "../../core"
+import ct "../../contracts"
 
 
 cascade_chunk_heights :: proc{
@@ -12,7 +13,7 @@ cascade_chunk_heights :: proc{
     cascade_chunk_heights_default,
 }
 
-cascade_chunk_heights_face :: proc(c: ^Height_Cascade, face: geo.Cube_Face, cx, cz: i64, out: ^[ck.CHUNK_EDGE * ck.CHUNK_EDGE]f32) {
+cascade_chunk_heights_face :: proc(c: ^Height_Cascade, face: geo.Cube_Face, cx, cz: i64, out: ^[ct.CHUNK_EDGE * ct.CHUNK_EDGE]f32) {
     w := geo.cube_wrap_cell(face, cx, cz, HALF_CHUNKS)
     if !w.ok {
         for &v in out do v = 0
@@ -22,7 +23,7 @@ cascade_chunk_heights_face :: proc(c: ^Height_Cascade, face: geo.Cube_Face, cx, 
     out^ = t.h
 }
 
-cascade_chunk_heights_default :: proc(c: ^Height_Cascade, cx, cz: i64, out: ^[ck.CHUNK_EDGE * ck.CHUNK_EDGE]f32) {
+cascade_chunk_heights_default :: proc(c: ^Height_Cascade, cx, cz: i64, out: ^[ct.CHUNK_EDGE * ct.CHUNK_EDGE]f32) {
     cascade_chunk_heights_face(c, .Pos_Z, cx, cz, out)
 }
 
@@ -307,17 +308,17 @@ strata_from_palette :: #force_inline proc "contextless" (bp: ^Gen_Block_Palette)
 @(private = "file")
 chunk_sample_slope :: proc(c: ^Height_Cascade, t: ^Height_Tile, face: geo.Cube_Face, world_x, world_z: i64, lx, lz: int) -> f32 {
     h_l, h_r, h_u, h_d: f32
-    if lx > 0 do h_l = t.h[(lx - 1) + lz * ck.CHUNK_EDGE]
+    if lx > 0 do h_l = t.h[(lx - 1) + lz * ct.CHUNK_EDGE]
     else      do h_l, _, _ = cascade_get(c, CASCADE_STEPS, face, world_x - 1, world_z + i64(lz))
 
-    if lx < ck.CHUNK_EDGE - 1 do h_r = t.h[(lx + 1) + lz * ck.CHUNK_EDGE]
-    else                      do h_r, _, _ = cascade_get(c, CASCADE_STEPS, face, world_x + ck.CHUNK_EDGE, world_z + i64(lz))
+    if lx < ct.CHUNK_EDGE - 1 do h_r = t.h[(lx + 1) + lz * ct.CHUNK_EDGE]
+    else                      do h_r, _, _ = cascade_get(c, CASCADE_STEPS, face, world_x + ct.CHUNK_EDGE, world_z + i64(lz))
 
-    if lz > 0 do h_u = t.h[lx + (lz - 1) * ck.CHUNK_EDGE]
+    if lz > 0 do h_u = t.h[lx + (lz - 1) * ct.CHUNK_EDGE]
     else      do h_u, _, _ = cascade_get(c, CASCADE_STEPS, face, world_x + i64(lx), world_z - 1)
 
-    if lz < ck.CHUNK_EDGE - 1 do h_d = t.h[lx + (lz + 1) * ck.CHUNK_EDGE]
-    else                      do h_d, _, _ = cascade_get(c, CASCADE_STEPS, face, world_x + i64(lx), world_z + ck.CHUNK_EDGE)
+    if lz < ct.CHUNK_EDGE - 1 do h_d = t.h[lx + (lz + 1) * ct.CHUNK_EDGE]
+    else                      do h_d, _, _ = cascade_get(c, CASCADE_STEPS, face, world_x + i64(lx), world_z + ct.CHUNK_EDGE)
 
     dx, dz := (h_r - h_l) * 0.5, (h_d - h_u) * 0.5
     return math.sqrt(dx*dx + dz*dz)
@@ -337,9 +338,9 @@ sc: ^Chunk_Column_Scratch,
     sc.max_karst, sc.max_tect, sc.max_overh, sc.max_water_y = 0, 0, 0, sea
     gp := c.planet
 
-    for lz in 0 ..< ck.CHUNK_EDGE {
-        for lx in 0 ..< ck.CHUNK_EDGE {
-            idx := lx + lz * ck.CHUNK_EDGE
+    for lz in 0 ..< ct.CHUNK_EDGE {
+        for lx in 0 ..< ct.CHUNK_EDGE {
+            idx := lx + lz * ct.CHUNK_EDGE
             h := t.h[idx]
             sc.surf[idx] = sea + i64(math.round(h))
 
@@ -416,7 +417,7 @@ t: ^Height_Tile,
 bp: ^Gen_Block_Palette,
 face: geo.Cube_Face,
 sea, world_x, chunk_y_min, world_z: i64,
-res_blocks: ^[len(Resource_Kind)]ck.Block,
+res_blocks: ^[len(Resource_Kind)]ct.Block,
 res_grid: ^[len(Resource_Kind)][CAVE_GRID_EDGE * CAVE_GRID_EDGE]f32,
 ) -> bool {
     res_blocks^ = {bp.iron_ore, bp.coal_ore, bp.copper_ore, bp.gold_ore, bp.sulfur_ore}
@@ -425,15 +426,15 @@ res_grid: ^[len(Resource_Kind)][CAVE_GRID_EDGE * CAVE_GRID_EDGE]f32,
     }
 
     has_any := false
-    chunk_mid_y := chunk_y_min + ck.CHUNK_EDGE / 2
+    chunk_mid_y := chunk_y_min + ct.CHUNK_EDGE / 2
     for gz_i in 0 ..< CAVE_GRID_EDGE {
-        lz := min(gz_i * ck.TILE_EDGE, ck.CHUNK_EDGE - 1)
+        lz := min(gz_i * ct.TILE_EDGE, ct.CHUNK_EDGE - 1)
         for gx_i in 0 ..< CAVE_GRID_EDGE {
-            lx := min(gx_i * ck.TILE_EDGE, ck.CHUNK_EDGE - 1)
-            surf_y := sea + i64(math.round(t.h[lx + lz * ck.CHUNK_EDGE]))
+            lx := min(gx_i * ct.TILE_EDGE, ct.CHUNK_EDGE - 1)
+            surf_y := sea + i64(math.round(t.h[lx + lz * ct.CHUNK_EDGE]))
             gy_rel := chunk_mid_y - surf_y
 
-            gx, gz := world_x + i64(gx_i * ck.TILE_EDGE), world_z + i64(gz_i * ck.TILE_EDGE)
+            gx, gz := world_x + i64(gx_i * ct.TILE_EDGE), world_z + i64(gz_i * ct.TILE_EDGE)
             gidx := gx_i + gz_i * CAVE_GRID_EDGE
             for k in Resource_Kind {
                 ki := int(k)
@@ -452,9 +453,9 @@ chunk_sample_ore_block :: #force_inline proc(
 tx, tz, ox, oz: int,
 depth: i64,
 roll: f32,
-res_blocks: ^[len(Resource_Kind)]ck.Block,
+res_blocks: ^[len(Resource_Kind)]ct.Block,
 res_grid: ^[len(Resource_Kind)][CAVE_GRID_EDGE * CAVE_GRID_EDGE]f32,
-) -> (ck.Block, bool) {
+) -> (ct.Block, bool) {
     fx, fz := f32(ox) * 0.25, f32(oz) * 0.25
     g00 := tx + tz * CAVE_GRID_EDGE
     g10, g01, g11 := g00 + 1, g00 + CAVE_GRID_EDGE, g00 + CAVE_GRID_EDGE + 1
@@ -498,13 +499,13 @@ chunk_climate_at :: proc(face: geo.Cube_Face, world_x, world_z: i64, c: ^Height_
 }
 
 @(private = "file")
-fill_solid_chunk :: proc(hdr: ^ck.Chunk_Header, b: ck.Block) {
+fill_solid_chunk :: proc(hdr: ^ct.Chunk_Header, b: ct.Block) {
     if b == 0 do return
-    for slot in 0 ..< ck.TILES_PER_CHUNK {
+    for slot in 0 ..< ct.TILES_PER_CHUNK {
         tile := &hdr.tiles[slot]
-        for i in 0 ..< ck.BLOCKS_PER_TILE do tile.blocks[i] = b
+        for i in 0 ..< ct.BLOCKS_PER_TILE do tile.blocks[i] = b
     }
-    hdr.flags |= ck.CHUNK_FLAG_DIRTY
+    hdr.flags |= ct.CHUNK_FLAG_DIRTY
     hdr.version = 0
 }
 
@@ -521,13 +522,13 @@ out: ^[CAVE_GRID_EDGE * CAVE_GRID_EDGE * CAVE_GRID_EDGE]f32,
     px, py, pz: [TOTAL]f32
     f := f64(freq)
     for gz_i in 0 ..< CAVE_GRID_EDGE {
-        bz := f64(world_z + i64(gz_i * ck.TILE_EDGE)) + 0.5
+        bz := f64(world_z + i64(gz_i * ct.TILE_EDGE)) + 0.5
         for gx_i in 0 ..< CAVE_GRID_EDGE {
-            bx := f64(world_x + i64(gx_i * ck.TILE_EDGE)) + 0.5
+            bx := f64(world_x + i64(gx_i * ct.TILE_EDGE)) + 0.5
             u, v_coord := geo.cube_norm(bx, bz)
             sv := geo.cube_decode(face, u, v_coord)
             for gy_i in 0 ..< CAVE_GRID_EDGE {
-                r := (PLANET_SPHERE_RADIUS + f64(chunk_y_min + i64(gy_i * ck.TILE_EDGE))) * f
+                r := (PLANET_SPHERE_RADIUS + f64(chunk_y_min + i64(gy_i * ct.TILE_EDGE))) * f
                 idx := gx_i + gy_i * CAVE_GRID_EDGE + gz_i * CAVE_GRID_EDGE * CAVE_GRID_EDGE
                 px[idx] = f32(sv[0] * r)
                 py[idx] = f32(sv[1] * r)
@@ -539,7 +540,7 @@ out: ^[CAVE_GRID_EDGE * CAVE_GRID_EDGE * CAVE_GRID_EDGE]f32,
 }
 
 world_gen_plants :: proc(
-hdr: ^ck.Chunk_Header,
+hdr: ^ct.Chunk_Header,
 c: ^Height_Cascade,
 sea: i32,
 face: geo.Cube_Face,
@@ -548,16 +549,16 @@ pal: ^Rock_Strata_Palette,
 sc: ^Chunk_Column_Scratch,
 ) {
     _ = pal
-    center_x, center_z := ck.CHUNK_EDGE / 2, ck.CHUNK_EDGE / 2
-    cidx := center_x + center_z * ck.CHUNK_EDGE
+    center_x, center_z := ct.CHUNK_EDGE / 2, ct.CHUNK_EDGE / 2
+    cidx := center_x + center_z * ct.CHUNK_EDGE
 
     surface_y, water_y := sc.surf[cidx], sc.water_y[cidx]
     if surface_y <= i64(sea) || surface_y < water_y do return
     if sc.slope[cidx] > SLOPE_SCREE_START || sc.overhang[cidx] > 0.5 do return
     if sc.top[cidx] != c.blocks.grass && sc.top[cidx] != c.blocks.dirt do return
 
-    chunk_y_min := i64(hdr.coord.y) * ck.CHUNK_EDGE
-    chunk_y_max := chunk_y_min + ck.CHUNK_EDGE - 1
+    chunk_y_min := i64(hdr.coord.y) * ct.CHUNK_EDGE
+    chunk_y_max := chunk_y_min + ct.CHUNK_EDGE - 1
     if chunk_y_max < surface_y + 1 || chunk_y_min > surface_y + PLANT_MAX_HEIGHT do return
 
     gx, gz := world_x + i64(center_x), world_z + i64(center_z)
@@ -574,7 +575,7 @@ sc: ^Chunk_Column_Scratch,
     if hum >= 0.4 && hum <= 0.8        do hum_sim  = 1.0 - math.abs(hum - 0.6) / 0.2
     prob := (clamp(temp_sim, 0.0, 1.0) + clamp(hum_sim, 0.0, 1.0)) * 0.5
 
-    cx, cz := geo.octa_floor_div(world_x, ck.CHUNK_EDGE), geo.octa_floor_div(world_z, ck.CHUNK_EDGE)
+    cx, cz := geo.octa_floor_div(world_x, ct.CHUNK_EDGE), geo.octa_floor_div(world_z, ct.CHUNK_EDGE)
     h_seed := pond_hash64(c.seed + 7919, face, cx, cz)
     if prob * 0.8 + pond_rand_f32(&h_seed) * 0.2 < 0.3 do return
 
@@ -604,16 +605,16 @@ sc: ^Chunk_Column_Scratch,
     for i in 0 ..< 3 {
         radius := crown_radius_base - i
         ly := int(surface_y + i64(trunk_height) + i64(i) - chunk_y_min)
-        if ly < 0 || ly >= ck.CHUNK_EDGE do continue
+        if ly < 0 || ly >= ct.CHUNK_EDGE do continue
         for dx_tmp in -radius ..= radius {
             lx := center_x + dx_tmp
-            if lx < 0 || lx >= ck.CHUNK_EDGE do continue
+            if lx < 0 || lx >= ct.CHUNK_EDGE do continue
             for dz_tmp in -radius ..= radius {
                 lz := center_z + dz_tmp
-                if lz < 0 || lz >= ck.CHUNK_EDGE do continue
+                if lz < 0 || lz >= ct.CHUNK_EDGE do continue
                 if abs(dx_tmp) + abs(dz_tmp) <= radius {
                     if dx_tmp == 0 && dz_tmp == 0 && i == 0 do continue
-                    ck.chunk_set_block(hdr, lx, ly, lz, leaves_id)
+                    cr.chunk_set_block(hdr, lx, ly, lz, leaves_id)
                     placed = true
                 }
             }
@@ -621,15 +622,15 @@ sc: ^Chunk_Column_Scratch,
     }
     for i in 0 ..< trunk_height {
         ly := int(surface_y + 1 + i64(i) - chunk_y_min)
-        if ly >= 0 && ly < ck.CHUNK_EDGE {
-            ck.chunk_set_block(hdr, center_x, ly, center_z, log_id)
+        if ly >= 0 && ly < ct.CHUNK_EDGE {
+            cr.chunk_set_block(hdr, center_x, ly, center_z, log_id)
             placed = true
         }
     }
-    if placed do hdr.flags |= ck.CHUNK_FLAG_DIRTY
+    if placed do hdr.flags |= ct.CHUNK_FLAG_DIRTY
 }
 
-world_gen_chunk_cascade :: proc(hdr: ^ck.Chunk_Header, c: ^Height_Cascade, sea_level: i32) {
+world_gen_chunk_cascade :: proc(hdr: ^ct.Chunk_Header, c: ^Height_Cascade, sea_level: i32) {
     face, w_sheet := cascade_unpack_cw(hdr.coord.w)
     wc := geo.cube_wrap_cell_4d(face, i64(hdr.coord.x), i64(hdr.coord.z), w_sheet, HALF_CHUNKS)
     if !wc.ok {
@@ -640,8 +641,8 @@ world_gen_chunk_cascade :: proc(hdr: ^ck.Chunk_Header, c: ^Height_Cascade, sea_l
     t := cascade_tile(c, CASCADE_STEPS, w_face, wc.x, wc.z)
 
     sea := i64(sea_level)
-    chunk_y_min := i64(hdr.coord.y) * ck.CHUNK_EDGE
-    chunk_y_max := chunk_y_min + ck.CHUNK_EDGE - 1
+    chunk_y_min := i64(hdr.coord.y) * ct.CHUNK_EDGE
+    chunk_y_max := chunk_y_min + ct.CHUNK_EDGE - 1
 
     surf_min := sea + i64(math.floor(t.min_h))
     surf_max := sea + i64(math.ceil(t.max_h))
@@ -651,8 +652,8 @@ world_gen_chunk_cascade :: proc(hdr: ^ck.Chunk_Header, c: ^Height_Cascade, sea_l
         return
     }
 
-    world_x, world_z := wc.x * ck.CHUNK_EDGE, wc.z * ck.CHUNK_EDGE
-    check_rivers := c.rivers != nil && rv.river_chunk_may_have_rivers(c.rivers, w_face, world_x, world_z, ck.CHUNK_EDGE)
+    world_x, world_z := wc.x * ct.CHUNK_EDGE, wc.z * ct.CHUNK_EDGE
+    check_rivers := c.rivers != nil && rv.river_chunk_may_have_rivers(c.rivers, w_face, world_x, world_z, ct.CHUNK_EDGE)
 
     bp := c.blocks
     if bp.stone == 0 do bp.stone = BLOCK_STONE
@@ -681,7 +682,7 @@ world_gen_chunk_cascade :: proc(hdr: ^ck.Chunk_Header, c: ^Height_Cascade, sea_l
     has_overh := sc.max_overh > 0.5 && chunk_y_max >= surf_min - overh_pad && chunk_y_min <= surf_max + overh_pad
     if has_overh do chunk_gen_3d_grid(w_face, world_x, chunk_y_min, world_z, OVERHANG_FREQUENCY, c.seed + 5151, &overh_grid)
 
-    res_blocks: [len(Resource_Kind)]ck.Block
+    res_blocks: [len(Resource_Kind)]ct.Block
     res_grid: [len(Resource_Kind)][CAVE_GRID_EDGE * CAVE_GRID_EDGE]f32
     has_any_res := false
     if chunk_y_min <= surf_max - 5 {
@@ -696,10 +697,10 @@ world_gen_chunk_cascade :: proc(hdr: ^ck.Chunk_Header, c: ^Height_Cascade, sea_l
     has_ice := ice_id != 0
 
     dirty := false
-    for tz in 0 ..< ck.TILES_PER_EDGE {
-        for ty in 0 ..< ck.TILES_PER_EDGE {
-            for tx in 0 ..< ck.TILES_PER_EDGE {
-                tile_y_min := chunk_y_min + i64(ty * ck.TILE_EDGE)
+    for tz in 0 ..< ct.TILES_PER_EDGE {
+        for ty in 0 ..< ct.TILES_PER_EDGE {
+            for tx in 0 ..< ct.TILES_PER_EDGE {
+                tile_y_min := chunk_y_min + i64(ty * ct.TILE_EDGE)
                 if tile_y_min > surf_max + overh_pad && tile_y_min > sc.max_water_y do continue
 
                 c000, c100, c010, c110, c001, c101, c011, c111: f32
@@ -722,19 +723,19 @@ world_gen_chunk_cascade :: proc(hdr: ^ck.Chunk_Header, c: ^Height_Cascade, sea_l
                     o011 = overh_grid[grid_idx(tx, ty + 1, tz + 1)]; o111 = overh_grid[grid_idx(tx + 1, ty + 1, tz + 1)]
                 }
 
-                slot := ck.morton_encode_3d(u32(tx), u32(ty), u32(tz))
+                slot := cr.morton_encode_3d(u32(tx), u32(ty), u32(tz))
                 tile := &hdr.tiles[slot]
 
-                for oz in 0 ..< ck.TILE_EDGE {
-                    lz := tz * ck.TILE_EDGE + oz
+                for oz in 0 ..< ct.TILE_EDGE {
+                    lz := tz * ct.TILE_EDGE + oz
                     fz := f32(oz) * 0.25
-                    for oy in 0 ..< ck.TILE_EDGE {
+                    for oy in 0 ..< ct.TILE_EDGE {
                         gy := tile_y_min + i64(oy)
                         fy, fy_above := f32(oy) * 0.25, f32(oy + 1) * 0.25
-                        for ox in 0 ..< ck.TILE_EDGE {
-                            lx := tx * ck.TILE_EDGE + ox
+                        for ox in 0 ..< ct.TILE_EDGE {
+                            lx := tx * ct.TILE_EDGE + ox
                             fx := f32(ox) * 0.25
-                            cidx := lx + lz * ck.CHUNK_EDGE
+                            cidx := lx + lz * ct.CHUNK_EDGE
                             surface_y, water_y, ov_amp := sc.surf[cidx], sc.water_y[cidx], sc.overhang[cidx]
 
                             is_solid := gy <= surface_y
@@ -746,7 +747,7 @@ world_gen_chunk_cascade :: proc(hdr: ^ck.Chunk_Header, c: ^Height_Cascade, sea_l
                                 above_solid = (f32(surface_y - gy - 1) + ov_above * ov_amp) >= 0.0
                             }
 
-                            b: ck.Block
+                            b: ct.Block
                             if !is_solid {
                                 if gy <= water_y {
                                     b = ice_id if (gy == water_y && has_ice && sc.temp_c[cidx] < -1.5) else c.blocks.water
@@ -779,7 +780,7 @@ world_gen_chunk_cascade :: proc(hdr: ^ck.Chunk_Header, c: ^Height_Cascade, sea_l
                             }
 
                             if b != BLOCK_AIR {
-                                tile.blocks[ox + oy * ck.TILE_EDGE + oz * ck.TILE_EDGE * ck.TILE_EDGE] = b
+                                tile.blocks[ox + oy * ct.TILE_EDGE + oz * ct.TILE_EDGE * ct.TILE_EDGE] = b
                                 dirty = true
                             }
                         }
@@ -789,7 +790,7 @@ world_gen_chunk_cascade :: proc(hdr: ^ck.Chunk_Header, c: ^Height_Cascade, sea_l
         }
     }
 
-    if dirty do hdr.flags |= ck.CHUNK_FLAG_DIRTY
+    if dirty do hdr.flags |= ct.CHUNK_FLAG_DIRTY
     if chunk_y_max >= surf_min && chunk_y_min <= surf_max + PLANT_MAX_HEIGHT {
         world_gen_plants(hdr, c, sea_level, w_face, world_x, world_z, &pal, &sc)
         world_gen_ground_flora(hdr, c, sea_level, w_face, world_x, world_z, &sc)
@@ -798,7 +799,7 @@ world_gen_chunk_cascade :: proc(hdr: ^ck.Chunk_Header, c: ^Height_Cascade, sea_l
 }
 
 world_gen_ground_flora :: proc(
-hdr: ^ck.Chunk_Header,
+hdr: ^ct.Chunk_Header,
 c: ^Height_Cascade,
 sea: i32,
 face: geo.Cube_Face,
@@ -808,13 +809,13 @@ sc: ^Chunk_Column_Scratch,
     tg_id := c.blocks.tall_grass
     if tg_id == 0 do return
 
-    chunk_y_min := i64(hdr.coord.y) * ck.CHUNK_EDGE
-    chunk_y_max := chunk_y_min + ck.CHUNK_EDGE - 1
+    chunk_y_min := i64(hdr.coord.y) * ct.CHUNK_EDGE
+    chunk_y_max := chunk_y_min + ct.CHUNK_EDGE - 1
     placed := false
 
-    for lz in 0 ..< ck.CHUNK_EDGE {
-        for lx in 0 ..< ck.CHUNK_EDGE {
-            cidx := lx + lz * ck.CHUNK_EDGE
+    for lz in 0 ..< ct.CHUNK_EDGE {
+        for lx in 0 ..< ct.CHUNK_EDGE {
+            cidx := lx + lz * ct.CHUNK_EDGE
             surface_y := sc.surf[cidx]
             target_y  := surface_y + 1
             if target_y < chunk_y_min || target_y > chunk_y_max do continue
@@ -827,34 +828,34 @@ sc: ^Chunk_Column_Scratch,
             if temp_c < 4.0 || temp_c > 34.0 || hum < 0.25 do continue
 
             ly := int(target_y - chunk_y_min)
-            if ck.chunk_get_block(hdr, lx, ly, lz) != BLOCK_AIR do continue
+            if cr.chunk_get_block(hdr, lx, ly, lz) != BLOCK_AIR do continue
 
             gx, gz := world_x + i64(lx), world_z + i64(lz)
             h := pond_hash64(c.seed + 54321, face, gx, gz)
             prob := clamp(0.08 + hum * 0.28, 0.05, 0.38)
             if pond_rand_f32(&h) < prob {
-                ck.chunk_set_block(hdr, lx, ly, lz, tg_id)
+                cr.chunk_set_block(hdr, lx, ly, lz, tg_id)
                 placed = true
             }
         }
     }
-    if placed do hdr.flags |= ck.CHUNK_FLAG_DIRTY
+    if placed do hdr.flags |= ct.CHUNK_FLAG_DIRTY
 }
 
-world_gen_chunk :: proc(hdr: ^ck.Chunk_Header, params: ^World_Gen_Params) {
+world_gen_chunk :: proc(hdr: ^ct.Chunk_Header, params: ^World_Gen_Params) {
     if params.cascade != nil {
         world_gen_chunk_cascade(hdr, params.cascade, params.sea_level)
         return
     }
 
-    heightmap: [ck.CHUNK_EDGE * ck.CHUNK_EDGE]f32
-    world_x, world_z, world_y := hdr.coord.x * ck.CHUNK_EDGE, hdr.coord.z * ck.CHUNK_EDGE, hdr.coord.y * ck.CHUNK_EDGE
+    heightmap: [ct.CHUNK_EDGE * ct.CHUNK_EDGE]f32
+    world_x, world_z, world_y := hdr.coord.x * ct.CHUNK_EDGE, hdr.coord.z * ct.CHUNK_EDGE, hdr.coord.y * ct.CHUNK_EDGE
 
     ns_gen.simplex2_grid(
     heightmap[:],
     f32(f64(world_x) * f64(params.frequency)),
     f32(f64(world_z) * f64(params.frequency)),
-    ck.CHUNK_EDGE, ck.CHUNK_EDGE,
+    ct.CHUNK_EDGE, ct.CHUNK_EDGE,
     params.frequency, params.frequency,
     params.seed,
     )
@@ -864,12 +865,12 @@ world_gen_chunk :: proc(hdr: ^ck.Chunk_Header, params: ^World_Gen_Params) {
     b_grass := params.blocks.grass != 0 ? params.blocks.grass : BLOCK_GRASS
 
     dirty := false
-    for lz in 0 ..< ck.CHUNK_EDGE {
-        for lx in 0 ..< ck.CHUNK_EDGE {
-            surface_y := i32(params.base_height + heightmap[lx + lz * ck.CHUNK_EDGE] * params.height_amp)
-            for ly in 0 ..< ck.CHUNK_EDGE {
+    for lz in 0 ..< ct.CHUNK_EDGE {
+        for lx in 0 ..< ct.CHUNK_EDGE {
+            surface_y := i32(params.base_height + heightmap[lx + lz * ct.CHUNK_EDGE] * params.height_amp)
+            for ly in 0 ..< ct.CHUNK_EDGE {
                 gy := world_y + i32(ly)
-                block: ck.Block
+                block: ct.Block
                 switch {
                 case gy > surface_y:     block = BLOCK_AIR
                 case gy == surface_y:    block = b_grass
@@ -877,12 +878,104 @@ world_gen_chunk :: proc(hdr: ^ck.Chunk_Header, params: ^World_Gen_Params) {
                 case:                    block = b_stone
                 }
                 if block != BLOCK_AIR {
-                    ck.chunk_set_block(hdr, lx, ly, lz, block)
+                    cr.chunk_set_block(hdr, lx, ly, lz, block)
                     dirty = true
                 }
             }
         }
     }
-    if dirty do hdr.flags |= ck.CHUNK_FLAG_DIRTY
+    if dirty do hdr.flags |= ct.CHUNK_FLAG_DIRTY
     hdr.version = 0
+}
+
+// ============================================================================
+// Исполняемый код, ранее лежавший в Data.odin (слой Data не содержит процедур, п. 2.1)
+// ============================================================================
+
+cascade_unpack_cw :: #force_inline proc "contextless" (cw: i32) -> (face: geo.Cube_Face, w_sheet: i32) {
+    raw_f := geo.octa_floor_div(i64(cw), geo.W_FACE_STRIDE_CHUNKS)
+    w_sheet = cw - i32(raw_f) * geo.W_FACE_STRIDE_CHUNKS
+    f_idx := ((raw_f % geo.CUBE_FACE_COUNT) + geo.CUBE_FACE_COUNT) % geo.CUBE_FACE_COUNT
+    face = geo.Cube_Face(f_idx)
+    return
+}
+
+cascade_spacing :: #force_inline proc "contextless" (level: int) -> i64 {
+    return geo.WORLD_SEGMENT_EDGE >> uint(CASCADE_SHIFT * level)
+}
+
+cascade_half_cells :: #force_inline proc "contextless" (level: int) -> i64 {
+    return geo.CUBE_FACE_HALF / cascade_spacing(level)
+}
+
+cascade_amplitude :: proc(level: int) -> f64 {
+    return CASCADE_BASE_AMPLITUDE * math.pow(f64(CASCADE_RATIO), -CASCADE_HURST * f64(level - 1))
+}
+
+smooth_terrace_f32 :: #force_inline proc "contextless" (h, step: f32) -> f32 {
+    scaled := h / step
+    base   := math.floor(scaled)
+    frac   := scaled - base
+    shelf  := geo.smoothstep_f32(0.68, 0.98, frac)
+    return (base + shelf) * step
+}
+
+landform_shape_detail :: #force_inline proc "contextless" (n, lf, rp, tp: f32) -> (detail_out, amp_scale: f32) {
+    orogeny   := geo.smoothstep_f32(0.22, 0.60, max(rp, tp))
+    w_crag    := geo.smoothstep_f32(0.15, 0.45, lf) * orogeny
+    w_terrace := clamp(geo.smoothstep_f32(-0.20, 0.25, lf) - w_crag, 0.0, 1.0) * orogeny
+    w_plain   := clamp(1.0 - w_crag - w_terrace, 0.0, 1.0)
+
+    ridged := 1.0 - 2.0 * abs(n)
+    detail_out = n * (1.0 - w_crag * 0.75) + ridged * (w_crag * 0.75)
+    amp_scale  = w_plain * 0.65 + w_terrace * 0.92 + w_crag * 1.28
+    return
+}
+
+pond_hash64 :: #force_inline proc "contextless" (seed: i32, face: geo.Cube_Face, cx, cz: i64) -> u64 {
+    z := u64(seed) * 0x9E3779B97F4A7C15
+    z ~= u64(face) * 0x517CC1B727220A95
+    z ~= u64(cx)   * 0x94D049BB133111EB
+    z ~= u64(cz)   * 0xD6E8FEB86659FD93
+    z = (z ~ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ~ (z >> 27)) * 0x94D049BB133111EB
+    return z ~ (z >> 31)
+}
+
+pond_rand_f32 :: #force_inline proc "contextless" (h: ^u64) -> f32 {
+    h^ = (h^ ~ (h^ >> 30)) * 0xBF58476D1CE4E5B9
+    return f32(h^ & 0xFFFFFF) / f32(0x1000000)
+}
+
+trilerp_grid :: #force_inline proc "contextless" (v000, v100, v010, v110, v001, v101, v011, v111, fx, fy, fz: f32) -> f32 {
+    a00 := v000 + (v100 - v000) * fx
+    a10 := v010 + (v110 - v010) * fx
+    a01 := v001 + (v101 - v001) * fx
+    a11 := v011 + (v111 - v011) * fx
+    b0  := a00 + (a10 - a00) * fy
+    b1  := a01 + (a11 - a01) * fy
+    return b0 + (b1 - b0) * fz
+}
+
+rock_kind_to_block :: #force_inline proc "contextless" (pal: ^Rock_Strata_Palette, rk: geo.Rock_Kind) -> ct.Block {
+    switch rk {
+    case .Granite:   return pal.granite
+    case .Shale:     return pal.shale
+    case .Limestone: return pal.limestone
+    case .Sandstone: return pal.sandstone
+    case .Basalt:    return pal.basalt
+    case .Gravel:    return pal.gravel
+    }
+    return pal.granite
+}
+
+resource_to_geo :: #force_inline proc "contextless" (k: Resource_Kind) -> geo.Mineral_Kind {
+    switch k {
+    case .Iron:   return .Iron_BIF
+    case .Coal:   return .Coal_Bituminous
+    case .Copper: return .Copper_Porph
+    case .Gold:   return .Gold_Vein
+    case .Sulfur: return .Sulfur_Volcanic
+    }
+    return .Iron_BIF
 }

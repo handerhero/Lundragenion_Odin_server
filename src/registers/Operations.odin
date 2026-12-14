@@ -50,27 +50,6 @@ op_str_eq_fold :: proc "contextless" (a, b: string) -> bool {
     return true
 }
 
-op_str_less :: proc "contextless" (a, b: string) -> bool {
-    n := min(len(a), len(b))
-    for i in 0..<n {
-        if a[i] != b[i] do return a[i] < b[i]
-    }
-    return len(a) < len(b)
-}
-
-op_sort_strings :: proc "contextless" (items: []string) {
-// Детерминированная сортировка вставками (0 аллокаций, быстрая на файлах и ключах)
-    for i in 1..<len(items) {
-        key := items[i]
-        j := i - 1
-        for j >= 0 && op_str_less(key, items[j]) {
-            items[j + 1] = items[j]
-            j -= 1
-        }
-        items[j + 1] = key
-    }
-}
-
 op_trim_ascii :: proc "contextless" (s: string) -> string {
     start := 0
     end := len(s)

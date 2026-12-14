@@ -7,11 +7,13 @@ import "ecs"
 import "physics"
 import "world"
 import ct "contracts"
-import io "../server_io"
+import io "server_io"
 import "registers"
 import inv "inventory"
 import interact "interacts"
 import prof "profiles"
+import cr "core"
+import "../auth"
 
 op_pack_block_deltas :: proc "contextless" (
 coords: []ct.Block_Coord_4D,
@@ -36,48 +38,6 @@ op_str_eq_fold :: proc "contextless" (a, b: string) -> bool {
         if ca != cb do return false
     }
     return true
-}
-
-op_str_trim_ascii :: proc "contextless" (s: string) -> string {
-    start := 0
-    end := len(s)
-    for start < end {
-        c := s[start]
-        if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-            start += 1
-        } else {
-            break
-        }
-    }
-    for end > start {
-        c := s[end - 1]
-        if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-            end -= 1
-        } else {
-            break
-        }
-    }
-    return s[start:end]
-}
-
-op_str_less :: proc "contextless" (a, b: string) -> bool {
-    n := min(len(a), len(b))
-    for i in 0..<n {
-        if a[i] != b[i] do return a[i] < b[i]
-    }
-    return len(a) < len(b)
-}
-
-op_sort_strings :: proc "contextless" (items: []string) {
-    for i in 1..<len(items) {
-        key := items[i]
-        j := i - 1
-        for j >= 0 && op_str_less(key, items[j]) {
-            items[j + 1] = items[j]
-            j -= 1
-        }
-        items[j + 1] = key
-    }
 }
 
 op_is_nickname_online :: proc "contextless" (players: ^map[net.Endpoint]Player, nick: string, exclude_ep: net.Endpoint) -> bool {
@@ -639,7 +599,19 @@ op_crafted_instance_to_net :: proc "contextless" (meta_id: u16, inst: ct.Crafted
     }
 }
 
-op_apply_block_outcome :: proc(
+op_inv_selected_slot_update :: proc "contextless" (p_inv: ^inv.Inventory) -> (pkt: io.Packet_Inventory_Slot_Update, ok: bool) {
+    if p_inv == nil do return {}, false
+    flat, f_ok := inv.inventory_to_flat(p_inv, {p_inv.selected_ext, p_inv.selected_local})
+    if !f_ok do return {}, false
+    return io.Packet_Inventory_Slot_Update{
+        slot = u16(flat),
+        item = p_inv.slots[flat],
+    }, true
+}
+
+
+
+op_apply_block_outcome :: proc "contextless" (
 inventory: ^inv.Inventory,
 activity: ^ct.Player_Activity_Stats,
 out: interact.Interact_Outcome,
@@ -658,13 +630,73 @@ item_view: ct.Item_Read_View,
         }
     } else if out.kind == .Block_Placed && out.consume_held_item {
         activity.blocks_placed += 1
-        if int(inventory.selected_slot) < ct.INVENTORY_HOTBAR_SLOTS {
-            inv.inventory_remove_from_slot(inventory, int(inventory.selected_slot), 1)
+        if flat, ok := inv.inventory_to_flat(inventory, {inventory.selected_ext, inventory.selected_local}); ok {
+            inv.inventory_remove_from_slot(inventory, flat, 1)
             res.sync_hotbar = true
         }
     }
     res.dirty_flags = true
     return
+}
+
+op_validate_chest_transfer :: proc "contextless" (
+p_inv: ^inv.Inventory,
+player_slot: int,
+chest_item: ct.Item_Slot,
+has_chest_slot: bool,
+to_player: bool,
+view: ct.Item_Read_View,
+) -> (max_stack: u16, ok: bool) {
+    if p_inv == nil || !has_chest_slot do return 0, false
+    if player_slot < 0 || player_slot >= len(p_inv.slots) do return 0, false
+    if !inv.inventory_slot_is_unlocked(p_inv, player_slot) do return 0, false
+
+    ref, _, found := inv.inventory_from_flat(p_inv, player_slot)
+    if !found do return 0, false
+    ext, ext_ok := inv.inventory_get_ext(p_inv, ref.ext)
+    if !ext_ok || (.Read_Only in ext.flags) do return 0, false
+
+    p_item := p_inv.slots[player_slot]
+    chest_empty := inv.slot_is_empty(chest_item)
+    player_empty := inv.slot_is_empty(p_item)
+
+    if to_player {
+        if chest_empty do return 0, false
+        if !inv.inventory_can_place_in_slot(p_inv, view, player_slot, chest_item) do return 0, false
+    } else {
+        if player_empty do return 0, false
+        if !chest_empty && !inv.slots_can_stack(p_item, chest_item) {
+            if !inv.inventory_can_place_in_slot(p_inv, view, player_slot, chest_item) do return 0, false
+        }
+    }
+
+    target_item := chest_item if to_player else p_item
+    cap := inv.DEFAULT_MAX_STACK
+    if int(target_item.item_id) < len(view.items) && view.items[target_item.item_id].id == target_item.item_id {
+        if view.items[target_item.item_id].max_stack > 0 {
+            cap = view.items[target_item.item_id].max_stack
+        }
+    }
+    if ext.max_stack_override > 0 do cap = min(cap, ext.max_stack_override)
+    if .No_Stack in ext.flags do cap = 1
+    return cap, true
+}
+
+op_apply_profile_items :: proc "contextless" (
+loaded_prof: ^prof.Player_Profile,
+player_inv: ^inv.Inventory,
+) {
+    if loaded_prof == nil || player_inv == nil do return
+    for item in loaded_prof.inventory {
+        if int(item.slot) < len(player_inv.slots) && item.item_id != 0 && item.count != 0 {
+            player_inv.slots[item.slot] = ct.Item_Slot{
+                item_id    = item.item_id,
+                count      = item.count,
+                durability = item.durability,
+                meta       = item.meta,
+            }
+        }
+    }
 }
 
 op_apply_verified_move :: proc(
@@ -807,10 +839,22 @@ dt: f64,
     return
 }
 
-op_auth_profile_hash :: proc "contextless" (loaded_hash, client_hash: string) -> (final_hash: string, ok: bool) {
-    if loaded_hash != "" && client_hash != loaded_hash do return "", false
-    if loaded_hash == "" && client_hash != ""          do return client_hash, true
-    return loaded_hash, true
+op_collect_expired_pending_auths :: proc "contextless" (
+pending: ^map[net.Endpoint]auth.Pending_Handshake,
+now_tick: u64,
+ttl_ticks: u64,
+dst: []net.Endpoint,
+) -> int {
+    if pending == nil do return 0
+    n := 0
+    for ep, p in pending^ {
+        if n >= len(dst) do break
+        if !p.valid || now_tick - p.created_tick > ttl_ticks {
+            dst[n] = ep
+            n += 1
+        }
+    }
+    return n
 }
 
 op_build_join_accept :: proc "contextless" (entity: ecs.Entity) -> io.Packet_Join_Accept {
@@ -832,7 +876,7 @@ op_build_join_accept :: proc "contextless" (entity: ecs.Entity) -> io.Packet_Joi
 }
 
 op_is_stop_command :: proc(raw: string) -> bool {
-    cmd := op_str_trim_ascii(raw)
+    cmd := cr.op_str_trim_ascii(raw)
     return op_str_eq_fold(cmd, "stop") ||
     op_str_eq_fold(cmd, "shutdown") ||
     op_str_eq_fold(cmd, "exit")

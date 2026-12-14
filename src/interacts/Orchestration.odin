@@ -1,15 +1,14 @@
 package interact
 
-import ck "../chunk"
 import ct "../contracts"
-import "../world"
+import cr "../core"
 
 
 
 
 // 1. КОПАНИЕ / ЛОМАНИЕ (включая 2-блочные двери и расстыковку двойных сундуков)
 interact_mine_step :: proc(
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 ext_store: ^Extended_Store,
 blocks_view: ct.Blocks_Read_View,
 gp_view: ct.Block_Gameplay_View,
@@ -122,7 +121,7 @@ dt: f32,
 
 // 2. СТРОИТЕЛЬСТВО (с авто-спариванием двойных сундуков и проверкой 2-блочных дверей)
 interact_place_block :: proc(
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 ext_store: ^Extended_Store,
 blocks_view: ct.Blocks_Read_View,
 gp_view: ct.Block_Gameplay_View,
@@ -149,11 +148,11 @@ player_size: [4]i64,
     cur_blk, _, found := get_block_at_4d(store, target)
     if !found do return
     is_replaceable := cur_blk == blocks_view.core_ids.air ||
-    (int(cur_blk) < len(blocks_view.hot) && tag_has(blocks_view.hot[cur_blk].tags, blocks_view.core_tags.replaceable))
+    (int(cur_blk) < len(blocks_view.hot) && cr.tag_has(blocks_view.hot[cur_blk].tags, blocks_view.core_tags.replaceable))
     if !is_replaceable do return
 
     // Проверка коллизии с телом игрока (анти-удушье)
-    if int(place_blk) < len(blocks_view.hot) && tag_has(blocks_view.hot[place_blk].tags, blocks_view.core_tags.solid) {
+    if int(place_blk) < len(blocks_view.hot) && cr.tag_has(blocks_view.hot[place_blk].tags, blocks_view.core_tags.solid) {
         if op_block_overlaps_body(player_pos, player_size, target) {
             out.kind = .Denied_Blocked_By_Entity
             return
@@ -250,7 +249,7 @@ player_size: [4]i64,
 
 // 3. АКТИВАЦИЯ (ПКМ по двери, люку или сундуку)
 interact_activate_block :: proc(
-store: ^ck.Chunk_Store,
+store: ^ct.Chunk_Store,
 ext_store: ^Extended_Store,
 blocks_view: ct.Blocks_Read_View,
 gp_view: ct.Block_Gameplay_View,
@@ -282,7 +281,7 @@ player_size: [4]i64,
 
         // Проверка анти-зажатия при закрытии
         if act.check_crush_on_toggle && int(act.toggle_target) < len(blocks_view.hot) {
-            if tag_has(blocks_view.hot[act.toggle_target].tags, blocks_view.core_tags.solid) {
+            if cr.tag_has(blocks_view.hot[act.toggle_target].tags, blocks_view.core_tags.solid) {
                 if op_block_overlaps_body(player_pos, player_size, target) {
                     out.kind = .Denied_Blocked_By_Entity
                     return

@@ -2,51 +2,42 @@ package interact
 
 import "core:math"
 import "../world"
-import ck "../chunk"
 import ct "../contracts"
+import cr "../core"
 
-get_block_at_4d :: proc(store: ^ck.Chunk_Store, c: ct.Block_Coord_4D) -> (blk: ct.Block, hdr: ^ck.Chunk_Header, ok: bool) {
-    coord := ck.Chunk_Coord{
+get_block_at_4d :: proc(store: ^ct.Chunk_Store, c: ct.Block_Coord_4D) -> (blk: ct.Block, hdr: ^ct.Chunk_Header, ok: bool) {
+    coord := ct.Chunk_Coord{
         i32(c.x >> ct.CHUNK_SHIFT),
         i32(c.y >> ct.CHUNK_SHIFT),
         i32(c.z >> ct.CHUNK_SHIFT),
         i32(c.w >> ct.CHUNK_SHIFT),
     }
-    hdr = ck.chunk_find(store, coord)
+    hdr = cr.chunk_find(store, coord)
     if hdr == nil do return 0, nil, false
-    blk = ck.chunk_get_block(hdr, int(c.x & ct.CHUNK_MASK), int(c.y & ct.CHUNK_MASK), int(c.z & ct.CHUNK_MASK))
+    blk = cr.chunk_get_block(hdr, int(c.x & ct.CHUNK_MASK), int(c.y & ct.CHUNK_MASK), int(c.z & ct.CHUNK_MASK))
     return blk, hdr, true
 }
 
-
-set_block_at_4d :: proc(store: ^ck.Chunk_Store, c: ct.Block_Coord_4D, blk: ct.Block) -> bool {
-    coord := ck.Chunk_Coord{
+set_block_at_4d :: proc(store: ^ct.Chunk_Store, c: ct.Block_Coord_4D, blk: ct.Block) -> bool {
+    coord := ct.Chunk_Coord{
         i32(c.x >> ct.CHUNK_SHIFT),
         i32(c.y >> ct.CHUNK_SHIFT),
         i32(c.z >> ct.CHUNK_SHIFT),
         i32(c.w >> ct.CHUNK_SHIFT),
     }
-    hdr := ck.chunk_find(store, coord)
+    hdr := cr.chunk_find(store, coord)
     if hdr == nil do return false
-    // Запись в тайлы чанка (при наличии ck.chunk_set_block замените на вызов сеттера)
+    // Запись в тайлы чанка (при наличии cr.chunk_set_block замените на вызов сеттера)
     idx := int(c.x & ct.CHUNK_MASK) + int(c.z & ct.CHUNK_MASK) * ct.CHUNK_EDGE + int(c.y & ct.CHUNK_MASK) * ct.CHUNK_EDGE * ct.CHUNK_EDGE
     ([^]ct.Block)(hdr.tiles)[idx] = blk
     return true
 }
-
 
 push_changed :: proc(out: ^Interact_Outcome, c: ct.Block_Coord_4D) {
     if out.changed_count < len(out.changed_coords) {
         out.changed_coords[out.changed_count] = c
         out.changed_count += 1
     }
-}
-
-
-tag_has :: #force_inline proc "contextless" (m: ct.Tag_Mask, tag: ct.Tag_Id) -> bool {
-    idx := u32(tag)
-    if idx >= ct.MAX_TAGS do return false
-    return (m[idx >> 6] & (u64(1) << (idx & 63))) != 0
 }
 
 op_normalize_coord_4d :: proc "contextless" (bx, by, bz, bw: i64) -> (ct.Block_Coord_4D, bool) {
@@ -162,6 +153,97 @@ dt: f32,
     return false, tracker.progress
 }
 
+op_chest_transfer_slot :: proc "contextless" (
+primary_bank: ^[ct.EXTENDED_BANK_SLOTS]ct.Item_Slot,
+secondary_bank: ^[ct.EXTENDED_BANK_SLOTS]ct.Item_Slot,
+chest_slot: int,
+player_slot_ptr: ^ct.Item_Slot,
+max_stack: u16,
+to_player: bool,
+) -> bool {
+    if primary_bank == nil || player_slot_ptr == nil do return false
+
+    max_chest := ct.EXTENDED_BANK_SLOTS * (2 if secondary_bank != nil else 1)
+    if chest_slot < 0 || chest_slot >= max_chest do return false
+
+    c_ptr: ^ct.Item_Slot
+    if chest_slot < ct.EXTENDED_BANK_SLOTS {
+        c_ptr = &primary_bank[chest_slot]
+    } else {
+        c_ptr = &secondary_bank[chest_slot - ct.EXTENDED_BANK_SLOTS]
+    }
+
+    src := c_ptr if to_player else player_slot_ptr
+    dst := player_slot_ptr if to_player else c_ptr
+    if src.item_id == 0 || src.count == 0 do return false
+
+    if dst.item_id == 0 || dst.count == 0 {
+        dst^ = src^
+        src^ = {}
+        return true
+    }
+    cap_s := max(max_stack, u16(1))
+    if src.meta > 0 do cap_s = 1
+    if dst.item_id == src.item_id && dst.durability == src.durability && dst.meta == src.meta && dst.count < cap_s {
+        move := min(src.count, cap_s - dst.count)
+        dst.count += move
+        src.count -= move
+        if src.count == 0 do src^ = {}
+        return true
+    }
+    src^, dst^ = dst^, src^
+    return true
+}
+
+chest_peek_slot :: proc "contextless" (
+ext: ^Extended_Store,
+coord: ct.Block_Coord_4D,
+chest_slot: int,
+) -> (item: ct.Item_Slot, ok: bool) {
+    rec, has := ext_store_get(ext, coord)
+    if !has || chest_slot < 0 do return {}, false
+    if chest_slot < ct.EXTENDED_BANK_SLOTS {
+        return rec.bank[chest_slot], true
+    }
+    if rec.is_paired && chest_slot < ct.EXTENDED_BANK_SLOTS * 2 {
+        if p_rec, p_has := ext_store_get(ext, rec.partner); p_has {
+            return p_rec.bank[chest_slot - ct.EXTENDED_BANK_SLOTS], true
+        }
+    }
+    return {}, false
+}
+
+chest_apply_slot_transfer :: proc(
+ext: ^Extended_Store,
+coord: ct.Block_Coord_4D,
+chest_slot: int,
+player_slot_ptr: ^ct.Item_Slot,
+max_stack: u16,
+to_player: bool,
+) -> (new_chest_item: ct.Item_Slot, ok: bool) {
+    rec, has := ext_store_get(ext, coord)
+    if !has do return {}, false
+
+    sec_bank: ^[ct.EXTENDED_BANK_SLOTS]ct.Item_Slot = nil
+    if rec.is_paired {
+        if p_rec, p_has := ext_store_get(ext, rec.partner); p_has {
+            sec_bank = &p_rec.bank
+        }
+    }
+
+    if !op_chest_transfer_slot(&rec.bank, sec_bank, chest_slot, player_slot_ptr, max_stack, to_player) {
+        return {}, false
+    }
+
+    if chest_slot < ct.EXTENDED_BANK_SLOTS {
+        return rec.bank[chest_slot], true
+    }
+    if sec_bank != nil {
+        return sec_bank[chest_slot - ct.EXTENDED_BANK_SLOTS], true
+    }
+    return {}, false
+}
+
 // Перенос предметов между инвентарём игрока и одинарным/двойным сундуком (0..53 слоты)
 op_chest_transfer_to_player :: proc "contextless" (
 primary_bank: ^[ct.EXTENDED_BANK_SLOTS]ct.Item_Slot,
@@ -172,7 +254,7 @@ player_slot: int,
 to_player: bool,
 ) -> bool {
     if primary_bank == nil || inv == nil do return false
-    if player_slot < 0 || player_slot >= ct.SLOT_BODY_START do return false
+    //if player_slot < 0 || player_slot >= ct.SLOT_BODY_START do return false
 
     max_chest := ct.EXTENDED_BANK_SLOTS * (2 if secondary_bank != nil else 1)
     if chest_slot < 0 || chest_slot >= max_chest do return false
@@ -208,7 +290,7 @@ to_player: bool,
     return true
 }
 
-op_read_changed_blocks :: proc(store: ^ck.Chunk_Store, coords: []ct.Block_Coord_4D, dst_blocks: []u16) {
+op_read_changed_blocks :: proc(store: ^ct.Chunk_Store, coords: []ct.Block_Coord_4D, dst_blocks: []u16) {
     for c, i in coords {
         blk, _, ok := get_block_at_4d(store, c)
         dst_blocks[i] = u16(blk) if ok else 0

@@ -1,6 +1,7 @@
 package ecs
 
 import ct "../contracts"
+import cr "../core"
 
 world_init :: proc(w: ^World) {
     if w == nil do return
@@ -96,102 +97,6 @@ copy_entity_slot :: proc "contextless" (w: ^World, src_idx, dst_idx: u32) {
     w.morphologies[dst_idx] = w.morphologies[src_idx]
 }
 
-set_entity_position :: proc "contextless" (w: ^World, e: Entity, pos: ct.Quant_Pos) -> bool {
-    idx, ok := entity_index(w, e)
-    if !ok do return false
-    w.positions[idx] = ct.Position_component{pos[0], pos[1], pos[2], pos[3]}
-    return true
-}
-
-set_entity_velocity :: proc "contextless" (w: ^World, e: Entity, vel: [4]f64) -> bool {
-    idx, ok := entity_index(w, e)
-    if !ok do return false
-    w.velocities[idx] = ct.Velocity_component{vel[0], vel[1], vel[2], vel[3]}
-    return true
-}
-
-set_entity_aabb :: proc "contextless" (w: ^World, e: Entity, size: [4]i64) -> bool {
-    idx, ok := entity_index(w, e)
-    if !ok do return false
-    w.aabbs[idx] = ct.AABB_component{size[0], size[1], size[2], size[3]}
-    return true
-}
-
-set_entity_phys_flags :: proc "contextless" (w: ^World, e: Entity, flags: u32) -> bool {
-    idx, ok := entity_index(w, e)
-    if !ok do return false
-    w.phys_flags[idx].v = flags
-    return true
-}
-
-set_entity_kind_mask :: proc "contextless" (w: ^World, e: Entity, mask: ct.Entity_Kind_Mask) -> bool {
-    idx, ok := entity_index(w, e)
-    if !ok do return false
-    w.kind_masks[idx].v = transmute(u32)mask
-    return true
-}
-
-set_entity_stats :: proc "contextless" (w: ^World, e: Entity, s: Entity_Stats) -> bool {
-    idx, ok := entity_index(w, e)
-    if !ok do return false
-    w.stats[idx] = ct.Stats_component{
-        hp          = s.hp,
-        max_hp      = s.max_hp,
-        stamina     = s.stamina,
-        max_stamina = s.max_stamina,
-        hunger      = s.hunger,
-        max_hunger  = s.max_hunger,
-        oxygen      = s.oxygen,
-        max_oxygen  = s.max_oxygen,
-        level       = s.level,
-        xp          = s.xp,
-    }
-    return true
-}
-
-set_entity_materia :: proc "contextless" (w: ^World, e: Entity, m: ct.Materia_Vec) -> bool {
-    idx, ok := entity_index(w, e)
-    if !ok do return false
-    w.materias[idx] = ct.Materia_component{
-        mass         = m.mass,
-        density      = m.density,
-        rigidity     = m.rigidity,
-        elasticity   = m.elasticity,
-        form_factor  = m.form_factor,
-        mana_conduct = m.mana_conduct,
-    }
-    return true
-}
-
-set_entity_soma_summary :: proc "contextless" (w: ^World, e: Entity, s: ct.Soma_Summary) -> bool {
-    idx, ok := entity_index(w, e)
-    if !ok do return false
-    sc := &w.somas[idx]
-    sc.avg_rigidity  = s.avg_rigidity
-    sc.avg_mana_cond = s.avg_mana_cond
-    sc.vital_sum     = s.vital_sum
-    sc.manip_sum     = s.manip_sum
-    sc.loco_sum      = s.loco_sum
-    sc.perc_sum      = s.perc_sum
-    sc.cost          = s.neural_cost
-    sc.hands         = s.hands
-    return true
-}
-
-set_entity_soul_id :: proc "contextless" (w: ^World, e: Entity, soul_id: ct.Soul_Id) -> bool {
-    idx, ok := entity_index(w, e)
-    if !ok do return false
-    w.somas[idx].soul_id = soul_id
-    return true
-}
-
-set_entity_morphology :: proc "contextless" (w: ^World, e: Entity, m: ct.Morphology_component) -> bool {
-    idx, ok := entity_index(w, e)
-    if !ok || int(idx) >= len(w.morphologies) do return false
-    w.morphologies[idx] = m
-    return true
-}
-
 create_soul :: proc(w: ^World, anima: ct.Anima_Vec) -> ct.Soul_Id {
     if w == nil do return ct.INVALID_SOUL
 
@@ -218,7 +123,7 @@ remove_soul :: proc(w: ^World, id: ct.Soul_Id) {
 
     host := w.souls.dense[idx].host_entity
     if host != ct.INVALID_ENTITY {
-        if h_idx, ok := entity_index(w, host); ok {
+        if h_idx, ok := cr.entity_index(w, host); ok {
             if w.somas[h_idx].soul_id == id {
                 w.somas[h_idx].soul_id = ct.INVALID_SOUL
             }

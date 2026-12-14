@@ -6,8 +6,10 @@ import "core:strings"
 import "ecs"
 import inv "inventory"
 import ct "contracts"
-import io "../server_io"
+import io "server_io"
 import ck "chunk"
+import "../auth"
+import "../network"
 
 
 // ============================================================================
@@ -20,6 +22,8 @@ server_mem_init :: proc(s: ^Server_State) -> bool {
     s.item_defs         = make([dynamic]ct.Item_Def)
     s.crafted_instances = make([dynamic]ct.Crafted_Instance_Def)
     s.blueprints        = make([dynamic]ct.Craft_Blueprint_Def)
+    s.pending_auths  = make(map[net.Endpoint]auth.Pending_Handshake)
+    s.crypto_scratch = make([dynamic]byte, network.MAX_MESSAGE_SIZE + auth.AUTH_AEAD_OVERHEAD)
 
     // Индекс 0 в crafted_instances зарезервирован (meta == 0 означает обычный предмет)
     append(&s.crafted_instances, ct.Crafted_Instance_Def{})
@@ -33,12 +37,26 @@ server_mem_init :: proc(s: ^Server_State) -> bool {
 server_mem_exit :: proc(s: ^Server_State) {
     if s == nil do return
 
-    for _, pl in s.players {
-        delete(pl.nickname)
-        delete(pl.hash_key)
+    // В server_mem_exit:
+    for ep in s.players {
+        if pl, ok := &s.players[ep]; ok {
+            auth.session_destroy(&pl.session)
+            inv.inventory_destroy(&pl.inventory)
+            delete(pl.nickname)
+            delete(pl.auth_pub)
+        }
     }
     delete(s.players)
     s.players = nil
+
+    for ep in s.pending_auths {
+        if p, ok := &s.pending_auths[ep]; ok do auth.op_zero_pending(p)
+    }
+    delete(s.pending_auths)
+    s.pending_auths = nil
+
+    delete(s.crypto_scratch)
+    s.crypto_scratch = nil
 
     for it in s.item_defs do delete(it.name)
     delete(s.item_defs)
@@ -128,33 +146,40 @@ server_mem_register_mod :: proc(s: ^Server_State, mod: Mod_Desc) {
 server_mem_player_set :: proc(
 s: ^Server_State,
 ep: net.Endpoint,
-nickname, hash_key: string,
+nickname, auth_pub: string,
 entity: ecs.Entity,
 inventory: inv.Inventory,
+session: auth.Session_Cipher,
 profile_dirty: bool,
 ) {
     if s == nil do return
-    if old, exists := s.players[ep]; exists {
+    if old, exists := &s.players[ep]; exists {
+        auth.session_destroy(&old.session)
+        inv.inventory_destroy(&old.inventory)
         delete(old.nickname)
-        delete(old.hash_key)
+        delete(old.auth_pub)
     }
     s.players[ep] = Player{
         nickname      = strings.clone(nickname),
-        hash_key      = strings.clone(hash_key),
+        auth_pub      = strings.clone(auth_pub),
         entity        = entity,
         inventory     = inventory,
+        session       = session,
         profile_dirty = profile_dirty,
     }
 }
 
 server_mem_player_remove :: proc(s: ^Server_State, ep: net.Endpoint) {
     if s == nil do return
-    if old, exists := s.players[ep]; exists {
+    if old, exists := &s.players[ep]; exists {
+        auth.session_destroy(&old.session)
+        inv.inventory_destroy(&old.inventory)
         delete(old.nickname)
-        delete(old.hash_key)
+        delete(old.auth_pub)
         delete_key(&s.players, ep)
     }
 }
+
 server_mem_sync_net_channels :: proc(s: ^Server_State) {
     if s == nil do return
     resize(&s.net_channels, len(s.net_reg.ch_specs))
@@ -228,4 +253,28 @@ server_mem_temp_block_deltas :: proc(n: int) -> []io.Wire_Block_Delta {
 
 server_mem_temp_u16 :: proc(n: int) -> []u16 {
     return make([]u16, n, context.temp_allocator)
+}
+
+server_mem_pending_put :: proc(s: ^Server_State, ep: net.Endpoint, p: auth.Pending_Handshake) {
+    if s == nil do return
+    if old, exists := &s.pending_auths[ep]; exists do auth.op_zero_pending(old)
+    s.pending_auths[ep] = p
+}
+
+server_mem_pending_remove :: proc(s: ^Server_State, ep: net.Endpoint) {
+    if s == nil do return
+    if old, exists := &s.pending_auths[ep]; exists {
+        auth.op_zero_pending(old)
+        delete_key(&s.pending_auths, ep)
+    }
+}
+
+server_mem_ensure_crypto_scratch :: proc(s: ^Server_State, need: int) {
+    if s != nil && len(s.crypto_scratch) < need {
+        resize(&s.crypto_scratch, need)
+    }
+}
+
+server_mem_temp_wire_exts :: proc(n: int) -> []io.Wire_Inventory_Ext {
+    return make([]io.Wire_Inventory_Ext, n, context.temp_allocator)
 }

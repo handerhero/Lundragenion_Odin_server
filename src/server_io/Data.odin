@@ -1,7 +1,7 @@
 package server_io
 
 import "core:net"
-import ct "../src/contracts"
+import ct "../contracts"
 
 PROTOCOL_VERSION :: 000005
 
@@ -10,10 +10,6 @@ MAX_CHANNELS        :: 32
 CHUNK_BLOCK_COUNT   :: ct.CHUNK_BLOCK_COUNT
 PACKET_CHUNK_HEADER :: size_of([4]i32)
 PACKET_CHUNK_BYTES  :: 1 + PACKET_CHUNK_HEADER + CHUNK_BLOCK_COUNT * size_of(u16)
-
-INVENTORY_HOTBAR_SLOTS :: ct.INVENTORY_HOTBAR_SLOTS
-INVENTORY_MAIN_SLOTS   :: ct.INVENTORY_MAIN_SLOTS
-INVENTORY_TOTAL_SLOTS  :: ct.INVENTORY_TOTAL_SLOTS
 
 Inventory_Action      :: ct.Inventory_Action
 Player_Stats          :: ct.Player_Stats
@@ -189,10 +185,11 @@ Soul_Action_Kind :: enum u8 {
 // 1..14: БАЗОВЫЕ ПАКЕТЫ ЯДРА
 // ============================================================================
 
-Packet_Join :: struct {
+Packet_Auth_Hello :: struct #packed {
     protocol_version: u32,
-    nickname:         string,
-    hash_key:         string,
+    protocol_hash:    [32]u8,
+    client_eph_pub:   [32]u8,
+    client_nonce:     [16]u8,
 }
 
 Packet_Join_Accept :: struct #packed {
@@ -249,9 +246,21 @@ Packet_Stats_Sync :: struct #packed {
     stats:     Player_Stats,
 }
 
-Packet_Inventory_Sync :: struct #packed {
-    selected_slot: u8,
-    slots:         [INVENTORY_TOTAL_SLOTS]Item_Slot,
+Wire_Inventory_Ext :: struct #packed {
+    id:          u32,
+    kind:        ct.Ext_Kind,
+    flags:       u32,
+    priority:    i16,
+    slot_offset: u32,
+    slot_count:  u16,
+    slot_cap:    u16,
+}
+
+Packet_Inventory_Sync :: struct {
+    selected_ext:   u32,
+    selected_local: u16,
+    extensions:     []Wire_Inventory_Ext,
+    slots:          []Item_Slot,
 }
 
 Packet_Inventory_Slot_Update :: struct #packed {
@@ -260,7 +269,8 @@ Packet_Inventory_Slot_Update :: struct #packed {
 }
 
 Packet_Select_Slot :: struct #packed {
-    slot: u8,
+    ext_id:     u32, // 0 = первый .Hotbar
+    local_slot: u16,
 }
 
 Packet_Inventory_Action :: struct #packed {
@@ -529,13 +539,30 @@ Packet_Training_Progress :: struct #packed {
     limb_delta:        f32,
 }
 
+
+// ============================================================================
+// 44..46: АУТЕНТИФИКАЦИЯ И ХЭНДШЕЙК (X25519 + Ed25519 + ChaCha20-Poly1305)
+// ============================================================================
+
+
+Packet_Auth_Challenge :: struct #packed {
+    server_eph_pub: [32]u8,
+    server_nonce:   [32]u8,
+    server_pub:     [32]u8,
+    server_sig:     [64]u8,
+}
+
+Packet_Auth_Join :: struct #packed {
+    sealed_auth: [137]u8,
+}
+
 // ============================================================================
 // РЕЕСТР ПАКЕТОВ ЯДРА
 // ============================================================================
 
 CORE_PACKET_DEFS :: [?]Packet_Def_Meta{
 // База (1..14)
-    {1,  "base:join",                  .Client_To_Server, "base:reliable",   Packet_Join},
+    {1, "base:auth_hello",     .Client_To_Server, "base:reliable", Packet_Auth_Hello},
     {2,  "base:spawn",                 .Server_To_Client, "base:reliable",   Packet_Spawn},
     {3,  "base:move",                  .Both,             "base:unreliable", Packet_Move},
     {4,  "base:chat",                  .Both,             "base:reliable",   Packet_Chat},
@@ -589,10 +616,13 @@ CORE_PACKET_DEFS :: [?]Packet_Def_Meta{
     {41, "base:exercise_command",  .Client_To_Server, "base:reliable",   Packet_Exercise_Command},
     {42, "base:exercise_state",    .Server_To_Client, "base:reliable",   Packet_Exercise_State},
     {43, "base:training_progress", .Server_To_Client, "base:unreliable", Packet_Training_Progress},
+
+    {44, "base:auth_challenge", .Server_To_Client, "base:reliable", Packet_Auth_Challenge},
+    {45, "base:auth_join",      .Client_To_Server, "base:reliable", Packet_Auth_Join},
 }
 
 Core_Packet_Ids :: struct {
-    join, spawn, move, chat, chunk, chunk_request, view_radius: Packet_Id,
+    spawn, move, chat, chunk, chunk_request, view_radius:       Packet_Id,
     join_accept, join_reject, stats_sync, inventory_sync:       Packet_Id,
     inventory_slot, select_slot, inventory_action:              Packet_Id,
     chunk_4d, chunk_request_4d, client_frame_4d, despawn:       Packet_Id,
@@ -607,5 +637,6 @@ Core_Packet_Ids :: struct {
     soul_state_sync, soul_action, body_hit_event:               Packet_Id,
     vessel_state_sync:                                          Packet_Id,
     exercise_command, exercise_state, training_progress:        Packet_Id,
+    auth_hello, auth_challenge, auth_join:                      Packet_Id,
 }
 

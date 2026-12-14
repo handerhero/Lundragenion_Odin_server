@@ -2,6 +2,7 @@ package registers
 
 import "core:encoding/json"
 import "core:fmt"
+import cr "../core"
 
 // ============================================================================
 // [Orchestration :: Диагностика и базовый Identity/Registry конвейер]
@@ -224,7 +225,7 @@ file_ctx: string,
     mem_scratch_strings_init(&keys)
     defer mem_scratch_strings_destroy(&keys)
     for k, _ in obj do mem_scratch_strings_push(&keys, k)
-    op_sort_strings(keys.items[:])
+    cr.op_sort_strings(keys.items[:])
 
     for k in keys.items {
         if k == "extends" do continue
@@ -337,7 +338,7 @@ file_ctx: string,
     mem_scratch_strings_init(&keys)
     defer mem_scratch_strings_destroy(&keys)
     for k, _ in obj do mem_scratch_strings_push(&keys, k)
-    op_sort_strings(keys.items[:])
+    cr.op_sort_strings(keys.items[:])
 
     entry_cats := r.props.entry_cats[int(id)][:]
     for k in keys.items {
@@ -380,7 +381,7 @@ file_ctx: string,
         mem_scratch_strings_init(&vkeys)
         defer mem_scratch_strings_destroy(&vkeys)
         for vk, _ in vars do mem_scratch_strings_push(&vkeys, vk)
-        op_sort_strings(vkeys.items[:])
+        cr.op_sort_strings(vkeys.items[:])
 
         for vk in vkeys.items {
             vobj, is_vobj := vars[vk].(json.Object)
@@ -447,7 +448,7 @@ defined_ids: ^Id_Set,
         mem_scratch_strings_init(&ckeys)
         defer mem_scratch_strings_destroy(&ckeys)
         for cname, _ in cats do mem_scratch_strings_push(&ckeys, cname)
-        op_sort_strings(ckeys.items[:])
+        cr.op_sort_strings(ckeys.items[:])
 
         for cname in ckeys.items {
             cobj, is_cobj := cats[cname].(json.Object)
@@ -465,7 +466,7 @@ defined_ids: ^Id_Set,
         mem_scratch_strings_init(&ekeys)
         defer mem_scratch_strings_destroy(&ekeys)
         for ename, _ in entries do mem_scratch_strings_push(&ekeys, ename)
-        op_sort_strings(ekeys.items[:])
+        cr.op_sort_strings(ekeys.items[:])
 
         for ename in ekeys.items {
             eobj, is_eobj := entries[ename].(json.Object)
@@ -506,7 +507,7 @@ defined_ids: ^Id_Set = nil,
         log_error(op_err(.IO_Failed, path), "[sjson]")
         return 0, false
     }
-    op_sort_strings(files.items[:])
+    cr.op_sort_strings(files.items[:])
 
     for f in files.items {
         n, fok := sjson_load_file(r, tag_reg, f, active_set)

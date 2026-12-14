@@ -7,22 +7,24 @@ import "core:os"
 import "vendor:zlib"
 import ck "../chunk"
 import gen "chunk_generation"
+import cr "../core"
+import ct "../contracts"
 
 // =============================================================================
 // MEMORY: Сериализация и хранение 4D-чанков и 4D-регионов на диске (LZ4 + Palette + ZLIB).
 // =============================================================================
 
-region_file_path :: proc(save_dir: string, reg_coord: ck.Chunk_Coord) -> string {
+region_file_path :: proc(save_dir: string, reg_coord: ct.Chunk_Coord) -> string {
     return fmt.tprintf("%s/r.%d.%d.%d.%d.bin", save_dir, reg_coord.x, reg_coord.y, reg_coord.z, reg_coord.w)
 }
 
-chunk_path :: proc(dir: string, coord: ck.Chunk_Coord) -> string {
+chunk_path :: proc(dir: string, coord: ct.Chunk_Coord) -> string {
     return fmt.tprintf("%s/c_%d_%d_%d_%d.bin", dir, coord.x, coord.y, coord.z, coord.w)
 }
 
 // --- LZ4 + Кодек чанка ---
 
-chunk_compress :: proc(hdr: ^ck.Chunk_Header, dst: []u8) -> (result: []u8, ok: bool) {
+chunk_compress :: proc(hdr: ^ct.Chunk_Header, dst: []u8) -> (result: []u8, ok: bool) {
     pal_buf := make([]u8, ck.CODEC_MAX_ENCODED, context.temp_allocator)
     pal_data, pal_ok := ck.chunk_encode(hdr, pal_buf)
     if !pal_ok do return nil, false
@@ -35,14 +37,14 @@ chunk_compress :: proc(hdr: ^ck.Chunk_Header, dst: []u8) -> (result: []u8, ok: b
     return dst[:int(written)], true
 }
 
-chunk_decompress :: proc(compressed: []u8, hdr: ^ck.Chunk_Header, is_palette := true) -> bool {
+chunk_decompress :: proc(compressed: []u8, hdr: ^ct.Chunk_Header, is_palette := true) -> bool {
     if !is_palette {
-        dst := mem.byte_slice(hdr.tiles, ck.CHUNK_BYTES)
+        dst := mem.byte_slice(hdr.tiles, ct.CHUNK_BYTES)
         written := LZ4_decompress_safe(
         raw_data(compressed), raw_data(dst),
-        c.int(len(compressed)), c.int(ck.CHUNK_BYTES),
+        c.int(len(compressed)), c.int(ct.CHUNK_BYTES),
         )
-        return written == ck.CHUNK_BYTES
+        return written == ct.CHUNK_BYTES
     }
 
     pal_buf := make([]u8, ck.CODEC_MAX_ENCODED, context.temp_allocator)
@@ -54,7 +56,7 @@ chunk_decompress :: proc(compressed: []u8, hdr: ^ck.Chunk_Header, is_palette := 
     return ck.chunk_decode(pal_buf[:int(written)], hdr)
 }
 
-chunk_save :: proc(hdr: ^ck.Chunk_Header, path: string) -> bool {
+chunk_save :: proc(hdr: ^ct.Chunk_Header, path: string) -> bool {
     bound := LZ4_compressBound(c.int(ck.CODEC_MAX_ENCODED))
     comp_buf := make([]u8, int(bound))
     defer delete(comp_buf)
@@ -71,7 +73,7 @@ chunk_save :: proc(hdr: ^ck.Chunk_Header, path: string) -> bool {
         coord             = hdr.coord,
         chunk_version     = hdr.version,
         flags             = hdr.flags,
-        uncompressed_size = ck.CHUNK_BYTES,
+        uncompressed_size = ct.CHUNK_BYTES,
         compressed_size   = u32(len(comp_data)),
     }
 
@@ -88,14 +90,14 @@ chunk_save :: proc(hdr: ^ck.Chunk_Header, path: string) -> bool {
     return true
 }
 
-chunk_load :: proc(hdr: ^ck.Chunk_Header, path: string) -> bool {
+chunk_load :: proc(hdr: ^ct.Chunk_Header, path: string) -> bool {
     data, err := os.read_entire_file_from_path(path, context.allocator)
     if err != nil do return false
     defer delete(data)
 
     if len(data) < size_of(Chunk_File_Header) do return false
     file_hdr := (^Chunk_File_Header)(rawptr(raw_data(data)))^
-    if file_hdr.magic != CHUNK_FILE_MAGIC || file_hdr.uncompressed_size != ck.CHUNK_BYTES do return false
+    if file_hdr.magic != CHUNK_FILE_MAGIC || file_hdr.uncompressed_size != ct.CHUNK_BYTES do return false
 
     comp_start := size_of(Chunk_File_Header)
     comp_end   := comp_start + int(file_hdr.compressed_size)
@@ -109,8 +111,8 @@ chunk_load :: proc(hdr: ^ck.Chunk_Header, path: string) -> bool {
     return true
 }
 
-chunk_load_or_generate :: proc(store: ^ck.Chunk_Store, coord: ck.Chunk_Coord, params: ^WorldGenParams, save_dir: string) -> ^ck.Chunk_Header {
-    if hdr := ck.chunk_find(store, coord); hdr != nil do return hdr
+chunk_load_or_generate :: proc(store: ^ct.Chunk_Store, coord: ct.Chunk_Coord, params: ^WorldGenParams, save_dir: string) -> ^ct.Chunk_Header {
+    if hdr := cr.chunk_find(store, coord); hdr != nil do return hdr
 
     hdr := ck.chunk_create(store, coord)
     if hdr == nil do return nil
@@ -129,13 +131,13 @@ chunk_load_or_generate :: proc(store: ^ck.Chunk_Store, coord: ck.Chunk_Coord, pa
 
 // --- 4D-регионы 4x4x4x4 (Palette + Bit-packing + ZLIB) ---
 
-region_save :: proc(store: ^ck.Chunk_Store, reg_coord: ck.Chunk_Coord, save_dir: string, force_save := false) -> bool {
+region_save :: proc(store: ^ct.Chunk_Store, reg_coord: ct.Chunk_Coord, save_dir: string, force_save := false) -> bool {
     min_x := reg_coord.x << REGION_SHIFT
     min_y := reg_coord.y << REGION_SHIFT
     min_z := reg_coord.z << REGION_SHIFT
     min_w := reg_coord.w << REGION_SHIFT
 
-    batch: [dynamic]^ck.Chunk_Header
+    batch: [dynamic]^ct.Chunk_Header
     defer delete(batch)
 
     has_dirty := false
@@ -143,10 +145,10 @@ region_save :: proc(store: ^ck.Chunk_Store, reg_coord: ck.Chunk_Coord, save_dir:
         for dx in 0 ..< REGION_EDGE {
             for dy in 0 ..< REGION_EDGE {
                 for dz in 0 ..< REGION_EDGE {
-                    coord := ck.Chunk_Coord{min_x + i32(dx), min_y + i32(dy), min_z + i32(dz), min_w + i32(dw)}
-                    if hdr := ck.chunk_find(store, coord); hdr != nil {
+                    coord := ct.Chunk_Coord{min_x + i32(dx), min_y + i32(dy), min_z + i32(dz), min_w + i32(dw)}
+                    if hdr := cr.chunk_find(store, coord); hdr != nil {
                         append(&batch, hdr)
-                        if (hdr.flags & ck.CHUNK_FLAG_DIRTY) != 0 do has_dirty = true
+                        if (hdr.flags & ct.CHUNK_FLAG_DIRTY) != 0 do has_dirty = true
                     }
                 }
             }
@@ -156,7 +158,7 @@ region_save :: proc(store: ^ck.Chunk_Store, reg_coord: ck.Chunk_Coord, save_dir:
     if len(batch) == 0 || (!has_dirty && !force_save) do return true
 
     chunk_count := u32(len(batch))
-    header_table_bytes := int(chunk_count) * (size_of(ck.Chunk_Coord) + size_of(u32))
+    header_table_bytes := int(chunk_count) * (size_of(ct.Chunk_Coord) + size_of(u32))
 
     raw_uncompressed := make([dynamic]u8, header_table_bytes, header_table_bytes + int(chunk_count) * 4096, store.allocator)
     defer delete(raw_uncompressed)
@@ -170,8 +172,8 @@ region_save :: proc(store: ^ck.Chunk_Store, reg_coord: ck.Chunk_Coord, save_dir:
     for hdr, i in batch {
         enc, ok := ck.chunk_encode(hdr, pal_scratch, codec_scratch)
         if !ok do return false
-        (([^]ck.Chunk_Coord)(raw_data(raw_uncompressed)))[i] = hdr.coord
-        sizes_ptr := ([^]u32)(&raw_uncompressed[int(chunk_count) * size_of(ck.Chunk_Coord)])
+        (([^]ct.Chunk_Coord)(raw_data(raw_uncompressed)))[i] = hdr.coord
+        sizes_ptr := ([^]u32)(&raw_uncompressed[int(chunk_count) * size_of(ct.Chunk_Coord)])
         sizes_ptr[i] = u32(len(enc))
         append(&raw_uncompressed, ..enc)
     }
@@ -206,11 +208,11 @@ region_save :: proc(store: ^ck.Chunk_Store, reg_coord: ck.Chunk_Coord, save_dir:
         return false
     }
 
-    for hdr in batch do hdr.flags &= ~u32(ck.CHUNK_FLAG_DIRTY)
+    for hdr in batch do hdr.flags &= ~u32(ct.CHUNK_FLAG_DIRTY)
     return true
 }
 
-region_load :: proc(store: ^ck.Chunk_Store, reg_coord: ck.Chunk_Coord, save_dir: string) -> bool {
+region_load :: proc(store: ^ct.Chunk_Store, reg_coord: ct.Chunk_Coord, save_dir: string) -> bool {
     path := region_file_path(save_dir, reg_coord)
     if !os.exists(path) do return false
 
@@ -233,23 +235,23 @@ region_load :: proc(store: ^ck.Chunk_Store, reg_coord: ck.Chunk_Coord, save_dir:
     }
 
     N := int(f_hdr.chunk_count)
-    coords_ptr := ([^]ck.Chunk_Coord)(raw_data(uncompressed_buf))
+    coords_ptr := ([^]ct.Chunk_Coord)(raw_data(uncompressed_buf))
 
     if f_hdr.magic == REGION_MAGIC {
-        header_table_bytes := u32(N) * size_of(ck.Chunk_Coord)
+        header_table_bytes := u32(N) * size_of(ct.Chunk_Coord)
         tiles_offset := header_table_bytes
         for i in 0 ..< N {
             coord := coords_ptr[i]
             hdr, _ := ck.chunk_ensure(store, coord, zero = false)
             if hdr == nil do return false
-            mem.copy(hdr.tiles, &uncompressed_buf[tiles_offset], ck.CHUNK_BYTES)
-            hdr.flags &= ~u32(ck.CHUNK_FLAG_DIRTY)
-            tiles_offset += ck.CHUNK_BYTES
+            mem.copy(hdr.tiles, &uncompressed_buf[tiles_offset], ct.CHUNK_BYTES)
+            hdr.flags &= ~u32(ct.CHUNK_FLAG_DIRTY)
+            tiles_offset += ct.CHUNK_BYTES
         }
         return true
     }
 
-    sizes_off := N * size_of(ck.Chunk_Coord)
+    sizes_off := N * size_of(ct.Chunk_Coord)
     sizes_ptr := ([^]u32)(&uncompressed_buf[sizes_off])
     off := sizes_off + N * size_of(u32)
     for i in 0 ..< N {
@@ -258,13 +260,13 @@ region_load :: proc(store: ^ck.Chunk_Store, reg_coord: ck.Chunk_Coord, save_dir:
         hdr, _ := ck.chunk_ensure(store, coords_ptr[i], zero = false)
         if hdr == nil do return false
         if !ck.chunk_decode(uncompressed_buf[off : off + sz], hdr) do return false
-        hdr.flags &= ~u32(ck.CHUNK_FLAG_DIRTY)
+        hdr.flags &= ~u32(ct.CHUNK_FLAG_DIRTY)
         off += sz
     }
     return true
 }
 
-region_unload :: proc(store: ^ck.Chunk_Store, reg_coord: ck.Chunk_Coord, save_dir: string, force_save := false) -> bool {
+region_unload :: proc(store: ^ct.Chunk_Store, reg_coord: ct.Chunk_Coord, save_dir: string, force_save := false) -> bool {
     region_save(store, reg_coord, save_dir, force_save)
     min_x := reg_coord.x << REGION_SHIFT
     min_y := reg_coord.y << REGION_SHIFT
@@ -274,7 +276,7 @@ region_unload :: proc(store: ^ck.Chunk_Store, reg_coord: ck.Chunk_Coord, save_di
         for dx in 0 ..< REGION_EDGE {
             for dy in 0 ..< REGION_EDGE {
                 for dz in 0 ..< REGION_EDGE {
-                    ck.chunk_remove(store, ck.Chunk_Coord{min_x + i32(dx), min_y + i32(dy), min_z + i32(dz), min_w + i32(dw)})
+                    ck.chunk_remove(store, ct.Chunk_Coord{min_x + i32(dx), min_y + i32(dy), min_z + i32(dz), min_w + i32(dw)})
                 }
             }
         }
@@ -282,8 +284,8 @@ region_unload :: proc(store: ^ck.Chunk_Store, reg_coord: ck.Chunk_Coord, save_di
     return true
 }
 
-chunk_store_save_all :: proc(store: ^ck.Chunk_Store, save_dir: string) {
-    unique_regions := make(map[ck.Chunk_Coord]bool, 64, context.temp_allocator)
+chunk_store_save_all :: proc(store: ^ct.Chunk_Store, save_dir: string) {
+    unique_regions := make(map[ct.Chunk_Coord]bool, 64, context.temp_allocator)
     for coord in store.lookup {
         unique_regions[chunk_to_region_coord(coord)] = true
     }

@@ -1,17 +1,25 @@
 package chunk
 
-import "core:mem"
+import ct "../contracts"
 
-CHUNK_EDGE        :: 32
-TILE_EDGE         :: 4
-TILES_PER_EDGE    :: CHUNK_EDGE / TILE_EDGE                            // 8
-TILES_PER_CHUNK   :: TILES_PER_EDGE * TILES_PER_EDGE * TILES_PER_EDGE // 512
-BLOCKS_PER_TILE   :: TILE_EDGE * TILE_EDGE * TILE_EDGE                // 64
-CHUNK_BLOCK_COUNT :: TILES_PER_CHUNK * BLOCKS_PER_TILE                // 32768
+// Общие определения живут в Contracts (единственное определение); здесь только алиасы.
+Block             :: ct.Block
+CHUNK_EDGE        :: ct.CHUNK_EDGE
+CHUNK_BLOCK_COUNT :: ct.CHUNK_BLOCK_COUNT
+TILE_EDGE         :: ct.TILE_EDGE
+TILES_PER_EDGE    :: ct.TILES_PER_EDGE
+TILES_PER_CHUNK   :: ct.TILES_PER_CHUNK
+BLOCKS_PER_TILE   :: ct.BLOCKS_PER_TILE
+TILE_BYTES        :: ct.TILE_BYTES
+CHUNK_BYTES       :: ct.CHUNK_BYTES
+CHUNK_FLAG_DIRTY  :: ct.CHUNK_FLAG_DIRTY
+Tile              :: ct.Tile
+Chunk_Tiles       :: ct.Chunk_Tiles
+Chunk_Coord       :: ct.Chunk_Coord
+Chunk_Header      :: ct.Chunk_Header
+Chunk_Store       :: ct.Chunk_Store
 
-TILE_BYTES  :: BLOCKS_PER_TILE * size_of(Block) // 128 байт (2 cache line)
-CHUNK_BYTES :: TILES_PER_CHUNK * TILE_BYTES      // 64 KiB
-
+// Только для владельца хранилища (chunk): параметры аллокации и кодека
 CHUNK_ALIGN        :: 128
 CHUNK_RECORD_BYTES :: CHUNK_BYTES + size_of(Chunk_Header)
 FREE_TILES_KEEP    :: 256  // кэш освобождённых блоков (16 MiB)
@@ -23,42 +31,6 @@ CODEC_HDR_BYTES      :: 3    // u16 pal_len + u8 mode_and_bits
 CODEC_FLAG_SPLIT_RLE :: u8(0x80)
 CODEC_BITS_MASK      :: u8(0x1F)
 CODEC_MAX_ENCODED    :: CODEC_HDR_BYTES + CHUNK_BYTES
-
-// бит 0 — CHUNK_FLAG_DIRTY: чанк изменён (сервер по нему решает, писать ли регион)
-CHUNK_FLAG_DIRTY :: 1 << 0
-
-Block :: u16
-
-Tile :: struct #align(128) {
-    blocks: [BLOCKS_PER_TILE]Block,
-}
-#assert(size_of(Tile) == TILE_BYTES)
-
-Chunk_Tiles :: [TILES_PER_CHUNK]Tile
-#assert(size_of(Chunk_Tiles) == CHUNK_BYTES)
-
-Chunk_Coord :: [4]i32
-
-Chunk_Header :: struct {
-    coord:   Chunk_Coord,
-    tiles:   ^Chunk_Tiles,
-    flags:   u32,
-    version: u32,
-}
-
-Chunk_Store :: struct {
-    allocator:     mem.Allocator,
-    lookup:        map[Chunk_Coord]^Chunk_Header,
-    free_headers:  [dynamic]^Chunk_Header,
-    free_tiles:    [dynamic]^Chunk_Tiles,
-    limit_bytes:   int, // 0 = без ограничения
-
-    bytes_used:    int,
-    created_total: u64,
-    removed_total: u64,
-    failed_total:  u64,
-    last_fail_log: u64,
-}
 
 Chunk_Alloc_Status :: enum u8 {
     Ok,

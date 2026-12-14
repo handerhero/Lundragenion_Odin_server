@@ -2,7 +2,7 @@ package main
 
 import "core:net"
 import "../network"
-import io "../server_io"
+import io "server_io"
 import ck "chunk"
 import "ecs"
 import inv "inventory"
@@ -12,6 +12,7 @@ import "world"
 import ct "contracts"
 import interact "interacts"
 import "craft/artifice"
+import "../auth"
 
 WORLD_GENERATION_VERSION : u64 : 000001
 SERVER_CORE_VERSION      : u64 : 000001
@@ -70,11 +71,13 @@ Server_Init_Flags :: struct {
     mods_inited_count: int,
     gen_inited:        bool,
     cascade_inited:    bool,
+    auth_inited:       bool,
 }
 
 Player :: struct {
     nickname:         string,
-    hash_key:         string,
+    auth_pub:         string,
+    session:          auth.Session_Cipher,
     entity:           ecs.Entity,
     soul_id:          ct.Soul_Id,
     inventory:        inv.Inventory,
@@ -100,6 +103,11 @@ Server_State :: struct {
     blocks_defs_path: string,
     packets_pal_path: string,
     mods_root_dir:    string,
+
+    // Aunthication Protect
+    auth_id:        auth.Server_Identity,
+    pending_auths:  map[net.Endpoint]auth.Pending_Handshake,
+    crypto_scratch: [dynamic]byte,
 
     // Реестры блоков + gameplay-таблицы (копание, двери/люки, сундуки)
     blocks:           registers.Blocks_State,

@@ -1,97 +1,8 @@
 package chunk
 import "core:mem"
 
-@(private)
-morton_split_3d :: #force_inline proc "contextless" (n: u32) -> u32 {
-    x := n & 0x3ff
-    x = (x | (x << 16)) & 0x030000ff
-    x = (x | (x <<  8)) & 0x0300f00f
-    x = (x | (x <<  4)) & 0x030c30c3
-    x = (x | (x <<  2)) & 0x09249249
-    return x
-}
-
-@(private)
-morton_compact_3d :: #force_inline proc "contextless" (n: u32) -> u32 {
-    x := n & 0x09249249
-    x = (x | (x >>  2)) & 0x030c30c3
-    x = (x | (x >>  4)) & 0x0300f00f
-    x = (x | (x >>  8)) & 0x030000ff
-    x = (x | (x >> 16)) & 0x000003ff
-    return x
-}
-
-morton_encode_3d :: #force_inline proc "contextless" (x, y, z: u32) -> u32 {
-    return (morton_split_3d(z) << 2) |
-    (morton_split_3d(y) << 1) |
-    morton_split_3d(x)
-}
-
-morton_decode_3d :: #force_inline proc "contextless" (code: u32) -> (x, y, z: u32) {
-    x = morton_compact_3d(code)
-    y = morton_compact_3d(code >> 1)
-    z = morton_compact_3d(code >> 2)
-    return
-}
-
-@(private)
-tile_slot_of :: #force_inline proc "contextless" (lx, ly, lz: int) -> (slot: u32, block_local: int) {
-    slot = morton_encode_3d(u32(lx >> 2), u32(ly >> 2), u32(lz >> 2))
-    block_local = (lx & 3) + (ly & 3) * TILE_EDGE + (lz & 3) * TILE_EDGE * TILE_EDGE
-    return
-}
-
 chunk_store_set_limit :: proc "contextless" (store: ^Chunk_Store, limit_bytes: int) {
     store.limit_bytes = limit_bytes
-}
-
-chunk_store_count :: #force_inline proc "contextless" (store: ^Chunk_Store) -> int {
-    return len(store.lookup)
-}
-
-chunk_find :: #force_inline proc "contextless" (store: ^Chunk_Store, coord: Chunk_Coord) -> ^Chunk_Header {
-    hdr, ok := store.lookup[coord]
-    return hdr if ok else nil
-}
-
-chunk_get_block :: #force_inline proc "contextless" (hdr: ^Chunk_Header, lx, ly, lz: int) -> Block {
-    slot, block_local := tile_slot_of(lx, ly, lz)
-    return hdr.tiles[slot].blocks[block_local]
-}
-
-chunk_set_block :: #force_inline proc "contextless" (hdr: ^Chunk_Header, lx, ly, lz: int, value: Block) {
-    slot, block_local := tile_slot_of(lx, ly, lz)
-    hdr.tiles[slot].blocks[block_local] = value
-    hdr.version += 1
-    hdr.flags   |= CHUNK_FLAG_DIRTY
-}
-
-@(private = "file")
-chunk_floor_div :: #force_inline proc "contextless" (a, b: i64) -> i64 {
-    q := a / b
-    if a % b != 0 && ((a < 0) != (b < 0)) do q -= 1
-    return q
-}
-
-@(private = "file")
-chunk_floor_mod :: #force_inline proc "contextless" (a, b: i64) -> i64 {
-    r := a % b
-    if r != 0 && ((a < 0) != (b < 0)) do r += b
-    return r
-}
-
-world_get_block :: proc "contextless" (store: ^Chunk_Store, wx, wy, wz: i64) -> Block {
-    cx := i32(chunk_floor_div(wx, CHUNK_EDGE))
-    cy := i32(chunk_floor_div(wy, CHUNK_EDGE))
-    cz := i32(chunk_floor_div(wz, CHUNK_EDGE))
-
-    lx := int(chunk_floor_mod(wx, CHUNK_EDGE))
-    ly := int(chunk_floor_mod(wy, CHUNK_EDGE))
-    lz := int(chunk_floor_mod(wz, CHUNK_EDGE))
-
-    hdr := chunk_find(store, {cx, cy, cz, 0})
-    if hdr == nil do return 0
-    return chunk_get_block(hdr, lx, ly, lz)
 }
 
 // [Operations] — Чистый кодек без единой аллокации
@@ -319,7 +230,6 @@ chunk_decode :: proc "contextless" (src: []u8, hdr: ^Chunk_Header) -> bool {
     if hdr == nil || hdr.tiles == nil do return false
     return chunk_decode_blocks(src, ([^]u16)(hdr.tiles)[:CHUNK_BLOCK_COUNT])
 }
-
 
 @(private = "file")
 write_u16_le :: #force_inline proc "contextless" (dst: []u8, v: u16) {
