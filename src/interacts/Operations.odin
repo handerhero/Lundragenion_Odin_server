@@ -27,9 +27,7 @@ set_block_at_4d :: proc(store: ^ct.Chunk_Store, c: ct.Block_Coord_4D, blk: ct.Bl
     }
     hdr := cr.chunk_find(store, coord)
     if hdr == nil do return false
-    // Запись в тайлы чанка (при наличии cr.chunk_set_block замените на вызов сеттера)
-    idx := int(c.x & ct.CHUNK_MASK) + int(c.z & ct.CHUNK_MASK) * ct.CHUNK_EDGE + int(c.y & ct.CHUNK_MASK) * ct.CHUNK_EDGE * ct.CHUNK_EDGE
-    ([^]ct.Block)(hdr.tiles)[idx] = blk
+    cr.chunk_set_block(hdr, int(c.x & ct.CHUNK_MASK), int(c.y & ct.CHUNK_MASK), int(c.z & ct.CHUNK_MASK), blk)
     return true
 }
 

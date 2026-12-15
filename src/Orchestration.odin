@@ -189,6 +189,8 @@ server_init_blocks_and_mods :: proc(s: ^Server_State) -> bool {
     if !server_mem_resize_gameplay_tables(s, total_blocks) do return false
     op_bake_gameplay_tables(&s.blocks, s.gp_dig[:], s.gp_active[:], s.gp_extended[:])
 
+    server_init_builtin_items(s)
+
     if !registers.mem_hot_blocks_resize(&s.blocks, total_blocks) do return false
     registers.op_hot_blocks_fill(&s.blocks)
     s.blocks_view = registers.blocks_read_view(&s.blocks)
@@ -736,6 +738,56 @@ handle_auth_hello :: proc(s: ^Server_State, ep: net.Endpoint, p: io.Packet_Auth_
 }
 
 @(private = "file")
+server_init_builtin_items :: proc(s: ^Server_State) {
+
+    total_blocks := registers.id_count(&s.blocks.blocks.ids)
+    // 1. Для каждого блока (кроме air=0) создаём соответствующий Item_Def с тем же id
+    for i in 1 ..< total_blocks {
+        blk_name := registers.id_name(&s.blocks.blocks.ids, ct.Block(i))
+        server_mem_push_item_def(s, ct.Item_Def{
+            name        = blk_name,
+            max_stack   = 64,
+            slot_tags   = {.Common_Item, .Block_Item, .Main_Hand, .Off_Hand},
+            place_block = ct.Block(i),
+        })
+    }
+
+    // 2. Инструмент (кирка), рюкзак, артефакт и сырьё для тигля
+    pick_id := server_mem_push_item_def(s, ct.Item_Def{
+        name      = "base:stone_pickaxe",
+        max_stack = 1,
+        slot_tags = {.Common_Item, .Tool, .Main_Hand, .Off_Hand},
+        dig_power = 3.5,
+        dig_tier  = 2,
+    })
+    _ = server_mem_push_item_def(s, ct.Item_Def{
+        name           = "base:leather_backpack",
+        max_stack      = 1,
+        slot_tags      = {.Common_Item, .Backpack},
+        backpack_slots = 9,
+    })
+    _ = server_mem_push_item_def(s, ct.Item_Def{
+        name                 = "base:thaumic_belt",
+        max_stack            = 1,
+        slot_tags            = {.Common_Item, .Artifact},
+        artifact_slots_bonus = 2,
+    })
+
+    mat_id1: ct.Material_ID = s.artifice_state.catalog[0].id if s.artifice_state.catalog_count > 0 else 1
+    ingot_id := server_mem_push_item_def(s, ct.Item_Def{
+        name        = "base:raw_alloy",
+        max_stack   = 64,
+        slot_tags   = {.Common_Item, .Material},
+        material_id = mat_id1,
+    })
+
+    server_mem_push_blueprint(s, "Stone Pickaxe", .Crude_Form, pick_id, 1, {
+        {item_id = u16(s.blocks.core_ids.stone), count = 3},
+        {item_id = ingot_id, count = 2},
+    })
+}
+
+@(private = "file")
 handle_auth_join :: proc(s: ^Server_State, ep: net.Endpoint, p: io.Packet_Auth_Join) {
     pending, has_pending := &s.pending_auths[ep]
     if !has_pending || s.tick_counter - pending.created_tick > auth.AUTH_PENDING_TTL_TICKS {
@@ -833,6 +885,7 @@ handle_auth_join :: proc(s: ^Server_State, ep: net.Endpoint, p: io.Packet_Auth_J
     spawn_pos := io.Position{spawn_quants[0], spawn_quants[1], spawn_quants[2], spawn_quants[3]}
 
     send_pkt(s, ep, s.net_ids.join_accept, op_build_join_accept(entity), io.encode_Packet_Join_Accept)
+    sync_catalogs_to_client(s, ep)
     send_pkt(s, ep, s.net_ids.spawn, io.Packet_Spawn{entity_id = u32(entity), entity_type = 1, pos = spawn_pos}, io.encode_Packet_Spawn)
     send_pkt(s, ep, s.net_ids.stats_sync, io.Packet_Stats_Sync{entity_id = u32(entity), stats = prof.ecs_stats_to_net(ecs_stats)}, io.encode_Packet_Stats_Sync)
     tmp_exts := server_mem_temp_wire_exts(len(pl_ptr.inventory.extensions))

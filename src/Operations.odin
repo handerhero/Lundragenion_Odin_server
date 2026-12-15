@@ -403,11 +403,20 @@ ext_dst: []ct.Extended_Block_Props,
     act_cid, has_act := props.pool_by_type[typeid_of(ct.Active_Block_Props)]
     ext_cid, has_ext := props.pool_by_type[typeid_of(ct.Extended_Block_Props)]
 
+    ids := blocks_reg.core_ids
     for id in 0 ..< len(dig_dst) {
         if has_dig {
             p := &props.pools[dig_cid]
             if ptr, _ := p.ops.find_entry(p.impl, u32(id)); ptr != nil {
                 dig_dst[id] = (^ct.Dig_Props)(ptr)^
+            } else if ct.Block(id) == ids.air || ct.Block(id) == ids.water {
+                dig_dst[id] = ct.Dig_Props{unbreakable = true}
+            } else {
+                dig_dst[id] = ct.Dig_Props{drop_item_id = u16(id), drop_count = 1}
+            }
+        } else {
+            if ct.Block(id) == ids.air || ct.Block(id) == ids.water {
+                dig_dst[id] = ct.Dig_Props{unbreakable = true}
             } else {
                 dig_dst[id] = ct.Dig_Props{drop_item_id = u16(id), drop_count = 1}
             }
